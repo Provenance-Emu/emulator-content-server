@@ -363,7 +363,12 @@ h3 {
 .download-grid {
   margin-top: 1rem;
 }
+.download-grid article:target {
+  border-color: var(--accent);
+  box-shadow: inset 0.25rem 0 var(--accent);
+}
 .download-grid article {
+  scroll-margin-block: 1rem;
   display: grid;
   align-content: start;
   justify-items: start;
