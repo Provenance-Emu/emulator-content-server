@@ -1,0 +1,25 @@
+name: XCFramework CI
+
+on:
+  pull_request:
+    paths: &client_paths
+      - Package.swift
+      - clients/swift/**
+      - clients/romm-swift/**
+      - .github/workflows/swift-client-*.yml
+  push:
+    branches: [main]
+    paths: *client_paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: xcframework-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    uses: Provenance-Emu/.github/.github/workflows/check-xcframework.yml@792711d291597f74403294434b666c94b630d253
+    with:
+      modules: EmulatorContentClient RomMClient
