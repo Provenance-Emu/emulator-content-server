@@ -46,7 +46,7 @@ struct CloudKitStore: SaveStore {
     let keys = [
       "md5", "systemIdentifier", "originalFilename", "fileSize", "title", "lastPlayed", "playCount",
       "timeSpentInGame", "gameDescription", "developer", "publisher", "publishDate", "genres",
-      "regionName", "language", "releaseID", "systemShortName", "isFavorite", "rating", "customArtworkURL",
+      "regionName", "language", "releaseID", "systemShortName", "isFavorite", "rating", "isDeleted", "customArtworkURL",
     ]
     let stamp = ISO8601DateFormatter()
     stamp.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -56,7 +56,8 @@ struct CloudKitStore: SaveStore {
       var found = try await database.records(matching: query, desiredKeys: keys, resultsLimit: 200)
       while true {
         for (_, result) in found.matchResults {
-          guard case .success(let record) = result, let md5 = record["md5"] as? String,
+          guard case .success(let record) = result, record["isDeleted"] as? Bool != true,
+            let md5 = record["md5"] as? String,
             !md5.isEmpty
           else { continue }
           let count: (String) -> Int64? = { key in
