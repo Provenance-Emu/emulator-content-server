@@ -245,7 +245,7 @@ test('organization rejects local trust, foreign libraries, unsupported files and
           payload: { mode: 'copy', targetRootId: f.to.id },
         })
       ).statusCode,
-      403,
+      401,
     );
     assert.equal(
       (await request({ mode: 'copy', targetRootId: f.to.id, targetRelativePath: '../escape' }))

@@ -78,7 +78,7 @@ public struct DevicePairingView: View {
                 if let error { Text(error).foregroundStyle(.secondary) }
                 Button("Cancel", role: .cancel) { dismiss() }
             }
-            .navigationTitle("Request Server Access")
+            .navigationTitle("Pair with PIN")
         }
         .onAppear { if session == nil && error == nil { start() } }
         .onDisappear {

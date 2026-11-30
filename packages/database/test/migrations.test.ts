@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,6 +8,18 @@ import test from 'node:test';
 import { DomainError } from '@ecs/domain';
 import { CatalogDatabase, MIGRATIONS, pendingMigrations, SCHEMA_VERSION } from '../src/index.js';
 import { companionDirectory, companionExtension, companionStem } from '../src/source-companions.js';
+
+function registerCompanionFunctions(prior: DatabaseSync): void {
+  prior.function('ecs_companion_parent', { deterministic: true }, (value) =>
+    companionDirectory(String(value ?? '')),
+  );
+  prior.function('ecs_companion_stem', { deterministic: true }, (value) =>
+    companionStem(String(value ?? '')),
+  );
+  prior.function('ecs_companion_extension', { deterministic: true }, (value) =>
+    companionExtension(String(value ?? '')),
+  );
+}
 
 function unsupported(error: unknown): boolean {
   return error instanceof DomainError && error.code === 'migration';
@@ -286,15 +299,7 @@ test('version 19 preserves selection bytes, backfills artwork roles, and opens r
   const filename = join(dir, 'catalog.sqlite');
   try {
     const prior = new DatabaseSync(filename);
-    prior.function('ecs_companion_parent', { deterministic: true }, (value) =>
-      companionDirectory(String(value ?? '')),
-    );
-    prior.function('ecs_companion_stem', { deterministic: true }, (value) =>
-      companionStem(String(value ?? '')),
-    );
-    prior.function('ecs_companion_extension', { deterministic: true }, (value) =>
-      companionExtension(String(value ?? '')),
-    );
+    registerCompanionFunctions(prior);
     for (const migration of MIGRATIONS.filter((entry) => entry.version <= 18)) {
       prior.exec(migration.sql);
       prior.prepare('INSERT INTO schema_migrations VALUES (?, ?)').run(migration.version, 'now');
@@ -344,12 +349,17 @@ test('versions 27 and 28 add play history and save imports to a catalog that has
   const dir = await mkdtemp(join(tmpdir(), 'ecs-migrate-'));
   const filename = join(dir, 'library.sqlite');
   try {
-    // A catalog as version 26 left it: everything but the new tables, indexes and ledger rows.
-    new CatalogDatabase(filename).close();
     const earlier = new DatabaseSync(filename);
-    earlier.exec(`DROP TABLE play_history; DROP TABLE save_imports; DROP INDEX items_md5;
-      DROP INDEX assets_md5; DROP INDEX source_fingerprints_md5;
-      DELETE FROM schema_migrations WHERE version >= 27;`);
+    registerCompanionFunctions(earlier);
+    earlier.function('ecs_sha256', { deterministic: true }, (value) =>
+      value instanceof Uint8Array ? createHash('sha256').update(value).digest('hex') : null,
+    );
+    for (const migration of MIGRATIONS.filter((entry) => entry.version <= 26)) {
+      earlier.exec(migration.sql);
+      earlier
+        .prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)')
+        .run(migration.version, '2026-11-20T00:00:00Z');
+    }
     earlier
       .prepare(
         'INSERT INTO users (id, username, password_hash, is_owner, created_at) VALUES (?, ?, ?, 1, ?)',

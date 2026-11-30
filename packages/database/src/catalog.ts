@@ -408,7 +408,7 @@ export class CatalogDatabase {
 
   /**
    * The account a trusted socket acts as. `owner` is this machine. `member` can
-   * read and write the library and cannot change accounts or the access rule.
+   * browse the library. Mutations require a credential with write access.
    */
   localActor(level: 'owner' | 'member'): Actor | null {
     const owner = this.one<{ id: string; username: string }>(
@@ -433,7 +433,7 @@ export class CatalogDatabase {
       isOwner: false,
       tokenKind: 'session',
       deviceId: null,
-      scopes: ['read', 'write'],
+      scopes: ['read'],
       localTrust: true,
     };
   }

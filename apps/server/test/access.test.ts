@@ -38,6 +38,18 @@ test('local network syncs without a password and only this machine edits account
     assert.equal(phone.statusCode, 200);
     assert.equal((phone.json() as { items: unknown[] }).items.length, 1);
 
+    const phoneWrite = await server.app.inject({
+      method: 'POST',
+      url: '/api/v1/items',
+      remoteAddress: '192.168.1.20',
+      payload: {
+        libraryId: phone.json().items[0].id,
+        title: 'LAN write',
+        systemIdentifier: 'com.provenance.nes',
+      },
+    });
+    assert.equal(phoneWrite.statusCode, 401);
+
     const phoneAccounts = await server.app.inject({
       method: 'GET',
       url: '/api/v1/users',
@@ -115,7 +127,7 @@ test('local network syncs without a password and only this machine edits account
       remoteAddress: '192.168.1.20',
       payload: { mode: 'token', subnets: [] },
     });
-    assert.equal(refused.statusCode, 403);
+    assert.equal(refused.statusCode, 401);
     const world = await server.app.inject({
       method: 'PUT',
       url: '/api/v1/access',

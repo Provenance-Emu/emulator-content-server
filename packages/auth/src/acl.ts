@@ -28,7 +28,8 @@ export function authorize(request: AccessRequest): boolean {
   }
 
   // A LAN admission must not inherit the owner's membership, which includes admin.
-  if (request.actor.localTrust) return request.actor.scopes.includes(request.action);
+  if (request.actor.localTrust)
+    return request.action === 'read' && request.actor.scopes.includes('read');
   if (!request.actor.scopes.includes(request.action)) return false;
   if (request.actor.isOwner) return true;
 
