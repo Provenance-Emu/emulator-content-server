@@ -253,10 +253,23 @@ export function registerIcloudRoutes(
    */
   function detailsHere() {
     const applied = catalog.importedSaveKeys(gamesOrigin);
+    const extended = catalog.importedSaveKeys(gamesOrigin + ':release-info');
     const found = [];
     for (const [gameId, rom] of reader.games) {
       if (!rom.recordName || !rom.changeTag) continue;
-      if (applied.has(saveImportKey(rom.recordName, rom.changeTag))) continue;
+      const key = saveImportKey(rom.recordName, rom.changeTag);
+      const hasReleaseInfo = !!(rom.details?.publishDate || rom.details?.referenceURL);
+      if (extended.has(key) || (applied.has(key) && !hasReleaseInfo)) continue;
+      const offered = applied.has(key)
+        ? {
+            ...rom,
+            hasCustomCover: false,
+            details: {
+              ...(rom.details?.publishDate ? { publishDate: rom.details.publishDate } : {}),
+              ...(rom.details?.referenceURL ? { referenceURL: rom.details.referenceURL } : {}),
+            },
+          }
+        : rom;
       const game = locateGame(gameId, rom);
       if (!game) continue;
       const sourceId =
@@ -264,11 +277,18 @@ export function registerIcloudRoutes(
       const source = sourceId ? catalog.getSource(sourceId) : null;
       if (!source) continue;
       const plan = planDetails(
-        rom,
+        offered,
         catalog.sourceMatches(source.id).matches,
         source.title ?? source.displayName,
       );
-      found.push({ source, rom, recordName: rom.recordName, changeTag: rom.changeTag, plan });
+      found.push({
+        source,
+        rom: offered,
+        ledgerOrigin: hasReleaseInfo ? gamesOrigin + ':release-info' : gamesOrigin,
+        recordName: rom.recordName,
+        changeTag: rom.changeTag,
+        plan,
+      });
     }
     return found;
   }
@@ -292,7 +312,7 @@ export function registerIcloudRoutes(
         title: now.matches.find((match) => match.kind === 'metadata')?.title,
       };
     };
-    for (const { source, rom, recordName, changeTag } of detailsHere()) {
+    for (const { source, rom, ledgerOrigin, recordName, changeTag } of detailsHere()) {
       if (signal.aborted) break;
       let settled = true;
       const first = fresh(source, rom);
@@ -334,7 +354,7 @@ export function registerIcloudRoutes(
       }
       if (settled)
         catalog.recordSaveImport({
-          origin: gamesOrigin,
+          origin: ledgerOrigin,
           recordName,
           changeTag,
           assetId: null,

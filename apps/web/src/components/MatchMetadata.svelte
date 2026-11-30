@@ -1,11 +1,12 @@
 <script lang="ts">
   let { metadata }: { metadata: Record<string, unknown> } = $props();
 
-  const humanKeys = ['publisher', 'developer', 'year', 'genre', 'region', 'language', 'releaseId', 'systemShortName', 'description'] as const;
+  const humanKeys = ['publisher', 'developer', 'year', 'publishDate', 'genre', 'region', 'language', 'releaseId', 'systemShortName', 'description'] as const;
   const humanLabels: Record<(typeof humanKeys)[number], string> = {
     publisher: 'Publisher',
     developer: 'Developer',
     year: 'Year',
+    publishDate: 'Release date',
     genre: 'Genre',
     region: 'Region',
     language: 'Language',
@@ -37,8 +38,15 @@
     const value = textValue(metadata[key]).trim();
     return value ? [[humanLabels[key], value] as const] : [];
   }));
+  const sourceLink = $derived.by(() => {
+    if (typeof metadata.referenceURL !== 'string') return null;
+    try {
+      const url = new URL(metadata.referenceURL);
+      return ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password ? url : null;
+    } catch { return null; }
+  });
   const evidence = $derived(Object.entries(metadata)
-    .filter(([key, value]) => !humanKeys.includes(key as (typeof humanKeys)[number]) && value != null && textValue(value).trim())
+    .filter(([key, value]) => key !== 'referenceURL' && !humanKeys.includes(key as (typeof humanKeys)[number]) && value != null && textValue(value).trim())
     .map(([key, value]) => [evidenceLabels[key] ?? readableKey(key), readableValue(key, value)] as const));
 
   function textValue(value: unknown) {
@@ -78,6 +86,7 @@
 </script>
 
 {#if human.length}<dl class="match-metadata-human">{#each human as [label, value]}<div><dt>{label}</dt><dd>{value}</dd></div>{/each}</dl>{/if}
+{#if sourceLink}<a href={sourceLink.href} target="_blank" rel="noopener noreferrer">Source: {sourceLink.hostname}</a>{/if}
 {#if evidence.length}<details class="matching-evidence"><summary>Match evidence</summary><dl>{#each evidence as [label, value]}<div><dt>{label}</dt><dd>{value}</dd></div>{/each}</dl></details>{/if}
 
 <style>

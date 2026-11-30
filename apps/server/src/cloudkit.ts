@@ -103,6 +103,8 @@ export const CLOUD_DETAILS = [
   'genre',
   'region',
   'language',
+  'publishDate',
+  'referenceURL',
   'releaseId',
   'systemShortName',
 ] as const;

@@ -53,6 +53,14 @@ export function planDetails(
   const wantsCover = rom.hasCustomCover === true && !front;
   const offered = Object.fromEntries(
     CLOUD_DETAILS.flatMap((key) => {
+      if (key === 'referenceURL') {
+        const raw = rom.details?.referenceURL?.trim();
+        if (!raw || raw.length > 2000 || !URL.canParse(raw)) return [];
+        const url = new URL(raw);
+        return ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password
+          ? [[key, url.href]]
+          : [];
+      }
       const value = clean(rom.details?.[key], key === 'description' ? 2000 : 200);
       if (!value || (key === 'year' && !/^\d{4}$/.test(value))) return [];
       return [[key, value]];
@@ -63,7 +71,8 @@ export function planDetails(
     // A record here stops the server looking the game up itself. That is a fair trade for real
     // details, and a poor one for a title alone, so a game the app knows only by name is left
     // for matching to find.
-    if (!Object.keys(offered).some((key) => key !== 'systemShortName')) return { record: null, wantsCover };
+    if (!Object.keys(offered).some((key) => key !== 'systemShortName'))
+      return { record: null, wantsCover };
     const title = clean(rom.title, 200) || fallbackTitle;
     const metadata: Record<string, string> = { title, ...offered };
     return {

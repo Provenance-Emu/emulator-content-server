@@ -1896,11 +1896,13 @@ public struct IcloudReaderGameDescription: Codable, Equatable, Sendable {
     public var language: String?
     public var isFavorite: Bool?
     public var rating: Int?
+    public var publishDate: String?
+    public var referenceURL: String?
     public var releaseId: String?
     public var systemShortName: String?
     public var hasCustomCover: Bool?
 
-    public init(gameId: String, systemIdentifier: String? = nil, filename: String? = nil, size: Int? = nil, title: String? = nil, lastPlayedAt: String? = nil, playCount: Int? = nil, secondsPlayed: Int? = nil, recordName: String? = nil, changeTag: String? = nil, description: String? = nil, developer: String? = nil, publisher: String? = nil, year: String? = nil, genre: String? = nil, region: String? = nil, language: String? = nil, isFavorite: Bool? = nil, rating: Int? = nil, releaseId: String? = nil, systemShortName: String? = nil, hasCustomCover: Bool? = nil) {
+    public init(gameId: String, systemIdentifier: String? = nil, filename: String? = nil, size: Int? = nil, title: String? = nil, lastPlayedAt: String? = nil, playCount: Int? = nil, secondsPlayed: Int? = nil, recordName: String? = nil, changeTag: String? = nil, description: String? = nil, developer: String? = nil, publisher: String? = nil, year: String? = nil, genre: String? = nil, region: String? = nil, language: String? = nil, isFavorite: Bool? = nil, rating: Int? = nil, publishDate: String? = nil, referenceURL: String? = nil, releaseId: String? = nil, systemShortName: String? = nil, hasCustomCover: Bool? = nil) {
         self.gameId = gameId
         self.systemIdentifier = systemIdentifier
         self.filename = filename
@@ -1920,6 +1922,8 @@ public struct IcloudReaderGameDescription: Codable, Equatable, Sendable {
         self.language = language
         self.isFavorite = isFavorite
         self.rating = rating
+        self.publishDate = publishDate
+        self.referenceURL = referenceURL
         self.releaseId = releaseId
         self.systemShortName = systemShortName
         self.hasCustomCover = hasCustomCover

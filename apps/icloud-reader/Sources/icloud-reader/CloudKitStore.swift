@@ -45,7 +45,7 @@ struct CloudKitStore: SaveStore {
     // The game's file itself is never asked for: only what describes it.
     let keys = [
       "md5", "systemIdentifier", "originalFilename", "fileSize", "title", "lastPlayed", "playCount",
-      "timeSpentInGame", "gameDescription", "developer", "publisher", "publishDate", "genres",
+      "timeSpentInGame", "gameDescription", "developer", "publisher", "publishDate", "referenceURL", "genres",
       "regionName", "language", "releaseID", "systemShortName", "isFavorite", "rating", "isDeleted", "customArtworkURL",
     ]
     let stamp = ISO8601DateFormatter()
@@ -81,6 +81,8 @@ struct CloudKitStore: SaveStore {
           game.description = text("gameDescription")
           game.developer = text("developer")
           game.publisher = text("publisher")
+          game.publishDate = text("publishDate") ?? (record["publishDate"] as? Date).map(stamp.string(from:))
+          if let reference = text("referenceURL"), reference.utf8.count <= 2000 { game.referenceURL = reference }
           game.year = Self.year(record["publishDate"])
           game.genre = text("genres")
           game.region = text("regionName")

@@ -4248,6 +4248,8 @@ components:
         language: { type: [string, 'null'], maxLength: 2000 }
         isFavorite: { type: [boolean, 'null'] }
         rating: { type: [integer, 'null'], minimum: -1, maximum: 5, description: Provenance rating from zero to five or -1 for unrated. }
+        publishDate: { type: [string, 'null'], maxLength: 2000 }
+        referenceURL: { type: [string, 'null'], maxLength: 2000 }
         releaseId: { type: [string, 'null'], maxLength: 2000, description: Release identifier stored by Provenance. }
         systemShortName: { type: [string, 'null'], maxLength: 2000, description: Display name stored by Provenance for the system. }
         hasCustomCover: { type: [boolean, 'null'], description: The person chose their own cover for this game in the app. }

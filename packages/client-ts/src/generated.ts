@@ -957,6 +957,8 @@ export interface IcloudReaderGameDescription {
   language?: string | null;
   isFavorite?: boolean | null;
   rating?: number | null;
+  publishDate?: string | null;
+  referenceURL?: string | null;
   releaseId?: string | null;
   systemShortName?: string | null;
   hasCustomCover?: boolean | null;
