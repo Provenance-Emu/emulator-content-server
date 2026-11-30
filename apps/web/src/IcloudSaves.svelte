@@ -27,6 +27,11 @@
   let failure = $state<string | null>(null);
   let working = $state(false);
   let waiting = $state(false);
+  let gameSearch = $state('');
+  const unmatched = $derived(status?.preview?.unmatched ?? []);
+  const visibleGames = $derived(unmatched.filter(game =>
+    [game.title, game.gameId, game.systemIdentifier].some(value =>
+      value?.toLowerCase().includes(gameSearch.trim().toLowerCase()))));
   let popup: Window | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const importing = $derived(status?.import?.state === 'running');
@@ -138,16 +143,11 @@
       <button type="button" class="primary" disabled={working} onclick={() => void connect()}>Connect iCloud</button>
     </div>
     <p class="dim">The sign-in is kept only until the server restarts, and Apple ends it after two weeks at most.</p>
-    {#if status.import && status.import.state !== 'running'}<p>{importSummary(status.import)}</p>{/if}
   {:else}
     {#if mac && note}<p>{note}</p>{/if}
-    {#if status.import}
-      <InlineNotice kind="status">{importSummary(status.import)}</InlineNotice>
-      {#if importing && status.import.total}
-        <progress max={status.import.total} value={status.import.processed} aria-label="Saves copied"></progress>
-      {/if}
-    {/if}
     {#if status.preview}
+      <h3>Latest iCloud preview</h3>
+      <p class="dim">Checked <time datetime={status.preview.checkedAt}>{new Date(status.preview.checkedAt).toLocaleString()}</time></p>
       <p>{previewSummary(status.preview)}</p>
       <dl class="icloud-counts">
         <div><dt>Ready to bring in</dt><dd>{status.preview.ready}</dd></div>
@@ -159,12 +159,20 @@
         <details>
           <summary>Saves for games not in your library ({status.preview.games - status.preview.gamesHere})</summary>
           <p class="dim">These are not copied. Add the game to a library folder, let it be checked, and look again.</p>
+          <label>Find an unmatched game
+            <input type="search" placeholder="Title, game ID or system" bind:value={gameSearch} />
+          </label>
+          {#if unmatched.length < status.preview.games - status.preview.gamesHere}
+            <p class="dim">Showing the first {unmatched.length} unmatched games from the preview.</p>
+          {/if}
           <ul class="icloud-unmatched">
-            {#each status.preview.unmatched as game (game.gameId)}
+            {#each visibleGames as game (game.gameId)}
               <li>
                 {#if game.title}{game.title}{:else}<code>{game.gameId}</code>{/if}
                 · {game.saves} {game.saves === 1 ? 'save' : 'saves'}
               </li>
+            {:else}
+              <li>No games in this preview match your search.</li>
             {/each}
           </ul>
         </details>
@@ -188,5 +196,19 @@
         <button type="button" disabled={working} onclick={() => void act(() => client.icloudDisconnect())}>Disconnect</button>
       {/if}
     </div>
+  {/if}
+  {#if status?.import}
+    <section aria-labelledby="icloud-import-summary">
+      <h3 id="icloud-import-summary">{importing ? 'Current import' : 'Last import'}</h3>
+      <InlineNotice kind={status.import.state === 'failed' || status.import.failed > 0 ? 'error' : 'status'}>{importSummary(status.import)}</InlineNotice>
+      <dl class="icloud-counts">
+        <div><dt>Imported</dt><dd>{status.import.imported}</dd></div>
+        <div><dt>Skipped</dt><dd>{status.import.skipped}</dd></div>
+        <div><dt>Failed</dt><dd>{status.import.failed}</dd></div>
+      </dl>
+      {#if importing && status.import.total}
+        <progress max={status.import.total} value={status.import.processed} aria-label="Saves processed"></progress>
+      {/if}
+    </section>
   {/if}
 </section>
