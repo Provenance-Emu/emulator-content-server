@@ -953,6 +953,8 @@ export interface IcloudReaderGameDescription {
   genre?: string | null;
   region?: string | null;
   language?: string | null;
+  releaseId?: string | null;
+  systemShortName?: string | null;
   hasCustomCover?: boolean | null;
 }
 

@@ -101,6 +101,8 @@ export const CLOUD_DETAILS = [
   'genre',
   'region',
   'language',
+  'releaseId',
+  'systemShortName',
 ] as const;
 export type CloudDetail = (typeof CLOUD_DETAILS)[number];
 

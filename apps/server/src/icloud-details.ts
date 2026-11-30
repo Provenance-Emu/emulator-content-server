@@ -63,7 +63,7 @@ export function planDetails(
     // A record here stops the server looking the game up itself. That is a fair trade for real
     // details, and a poor one for a title alone, so a game the app knows only by name is left
     // for matching to find.
-    if (Object.keys(offered).length === 0) return { record: null, wantsCover };
+    if (!Object.keys(offered).some((key) => key !== 'systemShortName')) return { record: null, wantsCover };
     const title = clean(rom.title, 200) || fallbackTitle;
     const metadata: Record<string, string> = { title, ...offered };
     return {

@@ -1976,9 +1976,11 @@
         "publisher",
         "recordName",
         "region",
+        "releaseId",
         "secondsPlayed",
         "size",
         "systemIdentifier",
+        "systemShortName",
         "title",
         "year"
       ],

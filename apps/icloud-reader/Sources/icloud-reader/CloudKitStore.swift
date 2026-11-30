@@ -46,7 +46,7 @@ struct CloudKitStore: SaveStore {
     let keys = [
       "md5", "systemIdentifier", "originalFilename", "fileSize", "title", "lastPlayed", "playCount",
       "timeSpentInGame", "gameDescription", "developer", "publisher", "publishDate", "genres",
-      "regionName", "language", "customArtworkURL",
+      "regionName", "language", "releaseID", "systemShortName", "customArtworkURL",
     ]
     let stamp = ISO8601DateFormatter()
     stamp.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -84,6 +84,8 @@ struct CloudKitStore: SaveStore {
           game.genre = text("genres")
           game.region = text("regionName")
           game.language = text("language")
+          game.releaseId = text("releaseID")
+          game.systemShortName = text("systemShortName")
           // The cover itself is fetched only if the server asks; its key says whether one exists.
           game.hasCustomCover = text("customArtworkURL") != nil
           games.append(game)

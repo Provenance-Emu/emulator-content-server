@@ -1890,9 +1890,11 @@ public struct IcloudReaderGameDescription: Codable, Equatable, Sendable {
     public var genre: String?
     public var region: String?
     public var language: String?
+    public var releaseId: String?
+    public var systemShortName: String?
     public var hasCustomCover: Bool?
 
-    public init(gameId: String, systemIdentifier: String? = nil, filename: String? = nil, size: Int? = nil, title: String? = nil, lastPlayedAt: String? = nil, playCount: Int? = nil, secondsPlayed: Int? = nil, recordName: String? = nil, changeTag: String? = nil, description: String? = nil, developer: String? = nil, publisher: String? = nil, year: String? = nil, genre: String? = nil, region: String? = nil, language: String? = nil, hasCustomCover: Bool? = nil) {
+    public init(gameId: String, systemIdentifier: String? = nil, filename: String? = nil, size: Int? = nil, title: String? = nil, lastPlayedAt: String? = nil, playCount: Int? = nil, secondsPlayed: Int? = nil, recordName: String? = nil, changeTag: String? = nil, description: String? = nil, developer: String? = nil, publisher: String? = nil, year: String? = nil, genre: String? = nil, region: String? = nil, language: String? = nil, releaseId: String? = nil, systemShortName: String? = nil, hasCustomCover: Bool? = nil) {
         self.gameId = gameId
         self.systemIdentifier = systemIdentifier
         self.filename = filename
@@ -1910,6 +1912,8 @@ public struct IcloudReaderGameDescription: Codable, Equatable, Sendable {
         self.genre = genre
         self.region = region
         self.language = language
+        self.releaseId = releaseId
+        self.systemShortName = systemShortName
         self.hasCustomCover = hasCustomCover
     }
 }

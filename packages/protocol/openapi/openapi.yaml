@@ -4244,6 +4244,8 @@ components:
         genre: { type: [string, 'null'], maxLength: 2000 }
         region: { type: [string, 'null'], maxLength: 2000 }
         language: { type: [string, 'null'], maxLength: 2000 }
+        releaseId: { type: [string, 'null'], maxLength: 2000, description: Release identifier stored by Provenance. }
+        systemShortName: { type: [string, 'null'], maxLength: 2000, description: Display name stored by Provenance for the system. }
         hasCustomCover: { type: [boolean, 'null'], description: The person chose their own cover for this game in the app. }
     IcloudReaderSaveDescription:
       type: object

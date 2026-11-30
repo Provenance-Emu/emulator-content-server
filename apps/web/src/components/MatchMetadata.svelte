@@ -1,7 +1,7 @@
 <script lang="ts">
   let { metadata }: { metadata: Record<string, unknown> } = $props();
 
-  const humanKeys = ['publisher', 'developer', 'year', 'genre', 'region', 'language', 'description'] as const;
+  const humanKeys = ['publisher', 'developer', 'year', 'genre', 'region', 'language', 'releaseId', 'systemShortName', 'description'] as const;
   const humanLabels: Record<(typeof humanKeys)[number], string> = {
     publisher: 'Publisher',
     developer: 'Developer',
@@ -9,6 +9,8 @@
     genre: 'Genre',
     region: 'Region',
     language: 'Language',
+    releaseId: 'Release ID',
+    systemShortName: 'System short name',
     description: 'Description',
   };
   const evidenceLabels: Record<string, string> = {

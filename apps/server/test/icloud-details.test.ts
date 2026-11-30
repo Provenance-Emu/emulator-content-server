@@ -44,6 +44,15 @@ test('a cover from the app only goes where there is no cover', () => {
 test('a game known only by name is left for the server to look up', () => {
   const named = { systemIdentifier: null, filename: null, size: null, title: 'Only a title' };
   assert.equal(planDetails(named, [], 'File').record, null);
+  assert.equal(
+    planDetails({ ...named, details: { systemShortName: 'SNES' } }, [], 'File').record,
+    null,
+  );
+  const details = { releaseId: 'Generated release', systemShortName: 'SNES' };
+  assert.deepEqual(planDetails({ ...named, details }, [], 'File').record?.metadata, {
+    title: named.title,
+    ...details,
+  });
   const described = planDetails({ ...named, details: { developer: 'Generated Dev' } }, [], 'File');
   assert.deepEqual(
     [described.record?.providerId, described.record?.title, described.record?.metadata.developer],
