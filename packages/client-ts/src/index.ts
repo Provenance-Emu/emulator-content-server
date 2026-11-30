@@ -93,6 +93,7 @@ export type {
   GuestGrantList,
   IcloudImport,
   IcloudPreview,
+  IcloudRecordPage,
   IcloudStatus,
   InvestigatorCreated,
   InvestigatorDiagnostics,

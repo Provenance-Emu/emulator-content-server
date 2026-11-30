@@ -35,6 +35,7 @@
     "GET /api/v1/guest-grants",
     "GET /api/v1/icloud",
     "GET /api/v1/icloud/reader/work",
+    "GET /api/v1/icloud/records",
     "GET /api/v1/investigator/diagnostics",
     "GET /api/v1/investigator/libraries",
     "GET /api/v1/investigator/libraries/:libraryId/sources",
@@ -2038,6 +2039,30 @@
         "webAuthToken"
       ]
     },
+    "IcloudRecordSummary": {
+      "properties": [
+        "gameId",
+        "label",
+        "recordName",
+        "recordType"
+      ],
+      "required": [
+        "gameId",
+        "label",
+        "recordName",
+        "recordType"
+      ]
+    },
+    "IcloudRecordPage": {
+      "properties": [
+        "records",
+        "total"
+      ],
+      "required": [
+        "records",
+        "total"
+      ]
+    },
     "IcloudPreview": {
       "properties": [
         "alreadyHere",
@@ -2050,6 +2075,7 @@
         "playedGames",
         "preferenceGames",
         "ready",
+        "recordsSnapshot",
         "saves",
         "source",
         "unmatched"

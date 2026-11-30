@@ -127,6 +127,15 @@ test('only the owner reaches iCloud saves, and the sign-in token is never handed
       headers: { authorization: `Bearer ${session.token}` },
     });
     assert.equal(asMember.statusCode, 403);
+    assert.equal(
+      (
+        await f.app.inject({
+          url: '/api/v1/icloud/records?snapshot=test',
+          headers: { authorization: `Bearer ${session.token}` },
+        })
+      ).statusCode,
+      403,
+    );
     // A device trusted for being on the home network is not the owner.
     const nearby = await f.app.inject({ url: '/api/v1/icloud', remoteAddress: '192.168.1.20' });
     assert.equal(nearby.statusCode, 403);
@@ -198,6 +207,17 @@ test('a preview counts saves without copying, and an import adds them beside wha
       [5, 4, 2, 3, 0],
     );
     assert.equal(counted.bytes, 100);
+    const recordsPath = '/records?snapshot=' + counted.recordsSnapshot;
+    const page = (await call('GET', recordsPath)).json();
+    assert.equal(page.total, 5);
+    assert.deepEqual(Object.keys(page.records[0]).sort(), [
+      'gameId',
+      'label',
+      'recordName',
+      'recordType',
+    ]);
+    assert.deepEqual((await call('GET', recordsPath + '&offset=5')).json().records, []);
+    assert.equal((await call('GET', '/records?snapshot=expired')).statusCode, 409);
     assert.deepEqual(
       counted.unmatched.map((entry: { gameId: string }) => entry.gameId).sort(),
       [ABSENT, 'not-an-md5'].sort(),

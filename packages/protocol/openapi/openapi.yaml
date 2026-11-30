@@ -752,6 +752,22 @@ paths:
       responses:
         '204': { description: Disconnected. }
         '403': { description: Only the server owner can use iCloud saves. }
+  /api/v1/icloud/records:
+    get:
+      operationId: icloudRecords
+      tags: [Server and plugins]
+      description: Owner-only metadata from a completed preview. Mac previews include ROM and SaveState records. Web previews include SaveState records.
+      parameters:
+        - { in: query, name: snapshot, required: true, schema: { type: string } }
+        - { in: query, name: offset, schema: { type: integer, minimum: 0, default: 0 } }
+      responses:
+        '200':
+          description: Up to 50 records from the requested preview.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IcloudRecordPage' }
+        '403': { description: Owner access required. }
+        '409': { description: Preview expired. }
   /api/v1/icloud/preview:
     post:
       operationId: icloudPreview
@@ -4281,6 +4297,20 @@ components:
       required: [webAuthToken]
       properties:
         webAuthToken: { type: string, minLength: 1, maxLength: 8192 }
+    IcloudRecordSummary:
+      type: object
+      required: [recordType, recordName, gameId, label]
+      properties:
+        recordType: { type: string, enum: [ROM, SaveState] }
+        recordName: { type: string }
+        gameId: { type: string }
+        label: { type: string }
+    IcloudRecordPage:
+      type: object
+      required: [records, total]
+      properties:
+        records: { type: array, items: { $ref: '#/components/schemas/IcloudRecordSummary' } }
+        total: { type: integer }
     IcloudPreview:
       type: object
       required: [checkedAt, saves, bytes, games, gamesHere, ready, alreadyHere, unmatched]
@@ -4293,6 +4323,7 @@ components:
         gamesHere: { type: integer, description: "Of those, games this server has." }
         ready: { type: integer, description: Saves an import would copy now. }
         alreadyHere: { type: integer, description: Saves brought in before. }
+        recordsSnapshot: { type: string, description: Identifier for browsing this preview. }
         preferenceGames: { type: integer, description: Matched games with favorite or rating information. }
         playedGames: { type: integer, description: "Games this server has that iCloud holds play history for. An import brings that in too. Absent when the source does not say." }
         detailsToBring: { type: integer, description: "Games this server has whose details in iCloud have not been looked at yet. An import fills what this server does not know and never replaces what it does." }

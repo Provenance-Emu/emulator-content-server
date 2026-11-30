@@ -52,7 +52,7 @@ export function planDetails(
   // putting another in its place would lose it with no way back.
   const wantsCover = rom.hasCustomCover === true && !front;
   const offered = Object.fromEntries(
-    CLOUD_DETAILS.flatMap((key) => {
+    CLOUD_DETAILS.flatMap<[string, string]>((key) => {
       if (key === 'referenceURL') {
         const raw = rom.details?.referenceURL?.trim();
         if (!raw || raw.length > 2000 || !URL.canParse(raw)) return [];

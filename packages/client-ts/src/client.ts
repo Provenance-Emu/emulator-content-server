@@ -58,6 +58,7 @@ import type {
   GuestGrantList,
   IcloudImport,
   IcloudPreview,
+  IcloudRecordPage,
   IcloudStatus,
   InvestigatorCreated,
   InvestigatorDiagnostics,
@@ -701,6 +702,12 @@ export class ContentClient {
   /** Counts the saves in iCloud and which belong to games here. Copies nothing. */
   icloudPreview(): Promise<IcloudPreview> {
     return this.icloudSend('POST', '/preview');
+  }
+
+  icloudRecords(snapshot: string, offset = 0): Promise<IcloudRecordPage> {
+    return this.getJson(
+      '/api/v1/icloud/records?' + new URLSearchParams({ snapshot, offset: String(offset) }),
+    );
   }
 
   /** Starts copying in the background. Read progress from `icloudStatus()`. */

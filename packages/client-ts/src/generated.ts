@@ -988,6 +988,18 @@ export interface IcloudConnect {
   webAuthToken: string;
 }
 
+export interface IcloudRecordSummary {
+  recordType: string;
+  recordName: string;
+  gameId: string;
+  label: string;
+}
+
+export interface IcloudRecordPage {
+  records: IcloudRecordSummary[];
+  total: number;
+}
+
 export interface IcloudPreview {
   checkedAt: string;
   source?: string;
@@ -997,6 +1009,7 @@ export interface IcloudPreview {
   gamesHere: number;
   ready: number;
   alreadyHere: number;
+  recordsSnapshot?: string;
   preferenceGames?: number;
   playedGames?: number;
   detailsToBring?: number;

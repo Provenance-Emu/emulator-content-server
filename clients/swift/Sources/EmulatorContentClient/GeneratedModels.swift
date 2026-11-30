@@ -1978,6 +1978,30 @@ public struct IcloudConnect: Codable, Equatable, Sendable {
     }
 }
 
+public struct IcloudRecordSummary: Codable, Equatable, Sendable {
+    public var recordType: String
+    public var recordName: String
+    public var gameId: String
+    public var label: String
+
+    public init(recordType: String, recordName: String, gameId: String, label: String) {
+        self.recordType = recordType
+        self.recordName = recordName
+        self.gameId = gameId
+        self.label = label
+    }
+}
+
+public struct IcloudRecordPage: Codable, Equatable, Sendable {
+    public var records: [IcloudRecordSummary]
+    public var total: Int
+
+    public init(records: [IcloudRecordSummary], total: Int) {
+        self.records = records
+        self.total = total
+    }
+}
+
 public struct IcloudPreview: Codable, Equatable, Sendable {
     public var checkedAt: String
     public var source: String?
@@ -1987,13 +2011,14 @@ public struct IcloudPreview: Codable, Equatable, Sendable {
     public var gamesHere: Int
     public var ready: Int
     public var alreadyHere: Int
+    public var recordsSnapshot: String?
     public var preferenceGames: Int?
     public var playedGames: Int?
     public var detailsToBring: Int?
     public var coversToBring: Int?
     public var unmatched: [IcloudUnmatchedGame]
 
-    public init(checkedAt: String, source: String? = nil, saves: Int, bytes: Int, games: Int, gamesHere: Int, ready: Int, alreadyHere: Int, preferenceGames: Int? = nil, playedGames: Int? = nil, detailsToBring: Int? = nil, coversToBring: Int? = nil, unmatched: [IcloudUnmatchedGame]) {
+    public init(checkedAt: String, source: String? = nil, saves: Int, bytes: Int, games: Int, gamesHere: Int, ready: Int, alreadyHere: Int, recordsSnapshot: String? = nil, preferenceGames: Int? = nil, playedGames: Int? = nil, detailsToBring: Int? = nil, coversToBring: Int? = nil, unmatched: [IcloudUnmatchedGame]) {
         self.checkedAt = checkedAt
         self.source = source
         self.saves = saves
@@ -2002,6 +2027,7 @@ public struct IcloudPreview: Codable, Equatable, Sendable {
         self.gamesHere = gamesHere
         self.ready = ready
         self.alreadyHere = alreadyHere
+        self.recordsSnapshot = recordsSnapshot
         self.preferenceGames = preferenceGames
         self.playedGames = playedGames
         self.detailsToBring = detailsToBring

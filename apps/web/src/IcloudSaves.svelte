@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { ContentClient, IcloudStatus } from '@ecs/client';
   import { onDestroy, onMount } from 'svelte';
+  import IcloudRecords from './components/IcloudRecords.svelte';
   import InlineNotice from './components/InlineNotice.svelte';
   import { bytes } from './lib/format';
   import {
@@ -155,6 +156,11 @@
         <div><dt>Size in iCloud</dt><dd>{bytes(status.preview.bytes)}</dd></div>
       </dl>
       {#if status.preview.preferenceGames}<p>Favorite or rating information for {status.preview.preferenceGames} matched games.</p>{/if}
+      {#if status.preview.recordsSnapshot}
+        {#key status.preview.recordsSnapshot}
+          <IcloudRecords {client} snapshot={status.preview.recordsSnapshot} />
+        {/key}
+      {/if}
       {#if status.preview.unmatched.length}
         <details>
           <summary>Saves for games not in your library ({status.preview.games - status.preview.gamesHere})</summary>
