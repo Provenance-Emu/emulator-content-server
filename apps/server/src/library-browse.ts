@@ -465,10 +465,17 @@ export function registerLibraryBrowse(
 }
 
 /** What is known of this account's time with a game: when it last played, and counts an app kept. */
-function playFacts(row: { playedAt?: string; playCount?: number; secondsPlayed?: number }) {
-  if (!row.playedAt) return {};
+function playFacts(row: {
+  isFavorite?: boolean;
+  rating?: number;
+  playedAt?: string;
+  playCount?: number;
+  secondsPlayed?: number;
+}) {
   return {
-    lastPlayedAt: row.playedAt,
+    ...(row.isFavorite !== undefined ? { isFavorite: row.isFavorite } : {}),
+    ...(row.rating !== undefined ? { rating: row.rating } : {}),
+    ...(row.playedAt ? { lastPlayedAt: row.playedAt } : {}),
     ...(row.playCount !== undefined ? { playCount: row.playCount } : {}),
     ...(row.secondsPlayed !== undefined ? { secondsPlayed: row.secondsPlayed } : {}),
   };

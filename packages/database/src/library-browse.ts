@@ -48,6 +48,8 @@ export type BrowseRecord =
   | { entityType: 'asset'; asset: AssetRecord; item: ItemRecord }
   | { entityType: 'source'; source: SourceFileRecord };
 export type PlayedRecord = BrowseRecord & {
+  isFavorite?: boolean;
+  rating?: number;
   playedAt?: string;
   playCount?: number;
   secondsPlayed?: number;

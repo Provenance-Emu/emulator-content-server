@@ -3,6 +3,10 @@
   let cardSize = 0;
 </script>
 
+{#snippet preferences(entry: (typeof items)[number])}
+  {#if entry.isFavorite || entry.rating != null}<small>{[entry.isFavorite ? 'Favorite' : '', entry.rating != null ? `Rating ${entry.rating}/5` : ''].filter(Boolean).join(' · ')}</small>{/if}
+{/snippet}
+
 <script lang="ts">
   import type { LibraryBrowseEntry, SystemSummary } from '@ecs/client';
   import { onDestroy } from 'svelte';
@@ -172,6 +176,7 @@
               </span>{/if}
           </span>
           <strong title={entry.name}>{entry.name}</strong>
+          {@render preferences(entry)}
           {#if entry.parentItem}<span class="game-parent dim">{entry.parentItem.title}</span>{/if}
           <span class="dim">{[
               systemLabel(entry.systemId, systems),
@@ -210,6 +215,7 @@
               >
                 {entry.name}
               </button>
+              {@render preferences(entry)}
               {#if entry.parentItem}<small class="dim">{entry.parentItem.title}</small>{/if}
             </td>
             <td>{systemLabel(entry.systemId, systems)}</td>

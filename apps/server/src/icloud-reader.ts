@@ -436,6 +436,13 @@ export function describedGame(raw: unknown): [string, CloudRom] | null {
   };
   const playCount = count('playCount');
   const secondsPlayed = count('secondsPlayed');
+  const { isFavorite, rating } = value;
+  if (isFavorite != null && typeof isFavorite !== 'boolean') return null;
+  if (
+    rating != null &&
+    (typeof rating !== 'number' || !Number.isInteger(rating) || rating < -1 || rating > 5)
+  )
+    return null;
   const played = text('lastPlayedAt', 64);
   if (playCount === undefined || secondsPlayed === undefined || played === undefined) return null;
   if (played !== null && Number.isNaN(Date.parse(played))) return null;
@@ -465,6 +472,8 @@ export function describedGame(raw: unknown): [string, CloudRom] | null {
       lastPlayedAt,
       playCount,
       secondsPlayed,
+      isFavorite: isFavorite ?? undefined,
+      rating: rating ?? undefined,
       recordName,
       changeTag,
       details,

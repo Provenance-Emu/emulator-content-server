@@ -1752,9 +1752,11 @@ public struct LibraryBrowseEntry: Codable, Equatable, Sendable {
     public var romDownload: RomDownloadSummary?
     public var lastPlayedAt: String?
     public var playCount: Int?
+    public var isFavorite: Bool?
+    public var rating: Int?
     public var secondsPlayed: Int?
 
-    public init(entityType: String, id: String, name: String, libraryId: String? = nil, systemId: String? = nil, canUpload: Bool, canAdopt: Bool, item: Item? = nil, asset: Asset? = nil, source: SourceFile? = nil, parentItem: Item? = nil, previewAsset: Asset? = nil, romDownload: RomDownloadSummary? = nil, lastPlayedAt: String? = nil, playCount: Int? = nil, secondsPlayed: Int? = nil) {
+    public init(entityType: String, id: String, name: String, libraryId: String? = nil, systemId: String? = nil, canUpload: Bool, canAdopt: Bool, item: Item? = nil, asset: Asset? = nil, source: SourceFile? = nil, parentItem: Item? = nil, previewAsset: Asset? = nil, romDownload: RomDownloadSummary? = nil, lastPlayedAt: String? = nil, playCount: Int? = nil, isFavorite: Bool? = nil, rating: Int? = nil, secondsPlayed: Int? = nil) {
         self.entityType = entityType
         self.id = id
         self.name = name
@@ -1770,6 +1772,8 @@ public struct LibraryBrowseEntry: Codable, Equatable, Sendable {
         self.romDownload = romDownload
         self.lastPlayedAt = lastPlayedAt
         self.playCount = playCount
+        self.isFavorite = isFavorite
+        self.rating = rating
         self.secondsPlayed = secondsPlayed
     }
 }
@@ -1890,11 +1894,13 @@ public struct IcloudReaderGameDescription: Codable, Equatable, Sendable {
     public var genre: String?
     public var region: String?
     public var language: String?
+    public var isFavorite: Bool?
+    public var rating: Int?
     public var releaseId: String?
     public var systemShortName: String?
     public var hasCustomCover: Bool?
 
-    public init(gameId: String, systemIdentifier: String? = nil, filename: String? = nil, size: Int? = nil, title: String? = nil, lastPlayedAt: String? = nil, playCount: Int? = nil, secondsPlayed: Int? = nil, recordName: String? = nil, changeTag: String? = nil, description: String? = nil, developer: String? = nil, publisher: String? = nil, year: String? = nil, genre: String? = nil, region: String? = nil, language: String? = nil, releaseId: String? = nil, systemShortName: String? = nil, hasCustomCover: Bool? = nil) {
+    public init(gameId: String, systemIdentifier: String? = nil, filename: String? = nil, size: Int? = nil, title: String? = nil, lastPlayedAt: String? = nil, playCount: Int? = nil, secondsPlayed: Int? = nil, recordName: String? = nil, changeTag: String? = nil, description: String? = nil, developer: String? = nil, publisher: String? = nil, year: String? = nil, genre: String? = nil, region: String? = nil, language: String? = nil, isFavorite: Bool? = nil, rating: Int? = nil, releaseId: String? = nil, systemShortName: String? = nil, hasCustomCover: Bool? = nil) {
         self.gameId = gameId
         self.systemIdentifier = systemIdentifier
         self.filename = filename
@@ -1912,6 +1918,8 @@ public struct IcloudReaderGameDescription: Codable, Equatable, Sendable {
         self.genre = genre
         self.region = region
         self.language = language
+        self.isFavorite = isFavorite
+        self.rating = rating
         self.releaseId = releaseId
         self.systemShortName = systemShortName
         self.hasCustomCover = hasCustomCover
@@ -1975,12 +1983,13 @@ public struct IcloudPreview: Codable, Equatable, Sendable {
     public var gamesHere: Int
     public var ready: Int
     public var alreadyHere: Int
+    public var preferenceGames: Int?
     public var playedGames: Int?
     public var detailsToBring: Int?
     public var coversToBring: Int?
     public var unmatched: [IcloudUnmatchedGame]
 
-    public init(checkedAt: String, source: String? = nil, saves: Int, bytes: Int, games: Int, gamesHere: Int, ready: Int, alreadyHere: Int, playedGames: Int? = nil, detailsToBring: Int? = nil, coversToBring: Int? = nil, unmatched: [IcloudUnmatchedGame]) {
+    public init(checkedAt: String, source: String? = nil, saves: Int, bytes: Int, games: Int, gamesHere: Int, ready: Int, alreadyHere: Int, preferenceGames: Int? = nil, playedGames: Int? = nil, detailsToBring: Int? = nil, coversToBring: Int? = nil, unmatched: [IcloudUnmatchedGame]) {
         self.checkedAt = checkedAt
         self.source = source
         self.saves = saves
@@ -1989,6 +1998,7 @@ public struct IcloudPreview: Codable, Equatable, Sendable {
         self.gamesHere = gamesHere
         self.ready = ready
         self.alreadyHere = alreadyHere
+        self.preferenceGames = preferenceGames
         self.playedGames = playedGames
         self.detailsToBring = detailsToBring
         self.coversToBring = coversToBring

@@ -4150,6 +4150,8 @@ components:
         romDownload: { $ref: '#/components/schemas/RomDownloadSummary' }
         lastPlayedAt: { type: string, format: date-time, description: 'Present on browse played=recent: when this account last started the game.' }
         playCount: { type: integer, description: 'Present on browse played=recent when an app that kept count has told the server: how many times this account has played the game.' }
+        isFavorite: { type: boolean, description: Favorite imported for the requesting user. }
+        rating: { type: integer, minimum: 0, maximum: 5, description: Rating imported for the requesting user. }
         secondsPlayed: { type: integer, description: 'Present on browse played=recent when an app that kept count has told the server: how long this account has played the game.' }
     PlayRecordRequest:
       type: object
@@ -4244,6 +4246,8 @@ components:
         genre: { type: [string, 'null'], maxLength: 2000 }
         region: { type: [string, 'null'], maxLength: 2000 }
         language: { type: [string, 'null'], maxLength: 2000 }
+        isFavorite: { type: [boolean, 'null'] }
+        rating: { type: [integer, 'null'], minimum: -1, maximum: 5, description: Provenance rating from zero to five or -1 for unrated. }
         releaseId: { type: [string, 'null'], maxLength: 2000, description: Release identifier stored by Provenance. }
         systemShortName: { type: [string, 'null'], maxLength: 2000, description: Display name stored by Provenance for the system. }
         hasCustomCover: { type: [boolean, 'null'], description: The person chose their own cover for this game in the app. }
@@ -4287,6 +4291,7 @@ components:
         gamesHere: { type: integer, description: "Of those, games this server has." }
         ready: { type: integer, description: Saves an import would copy now. }
         alreadyHere: { type: integer, description: Saves brought in before. }
+        preferenceGames: { type: integer, description: Matched games with favorite or rating information. }
         playedGames: { type: integer, description: "Games this server has that iCloud holds play history for. An import brings that in too. Absent when the source does not say." }
         detailsToBring: { type: integer, description: "Games this server has whose details in iCloud have not been looked at yet. An import fills what this server does not know and never replaces what it does." }
         coversToBring: { type: integer, description: "Of those, games with a cover the person chose in the app." }

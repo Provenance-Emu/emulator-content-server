@@ -883,6 +883,8 @@ export interface LibraryBrowseEntry {
   romDownload?: RomDownloadSummary;
   lastPlayedAt?: string;
   playCount?: number;
+  isFavorite?: boolean;
+  rating?: number;
   secondsPlayed?: number;
 }
 
@@ -953,6 +955,8 @@ export interface IcloudReaderGameDescription {
   genre?: string | null;
   region?: string | null;
   language?: string | null;
+  isFavorite?: boolean | null;
+  rating?: number | null;
   releaseId?: string | null;
   systemShortName?: string | null;
   hasCustomCover?: boolean | null;
@@ -991,6 +995,7 @@ export interface IcloudPreview {
   gamesHere: number;
   ready: number;
   alreadyHere: number;
+  preferenceGames?: number;
   playedGames?: number;
   detailsToBring?: number;
   coversToBring?: number;

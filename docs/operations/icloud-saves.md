@@ -43,6 +43,8 @@ When saves are read on the Mac, **Bring them in** also brings play history from 
 
 ### Details and covers
 
+The Mac reader also imports favorites and ratings for matched games, including games you have never played. The collection shows these on your account. Bringing the games in again refreshes the preferences Provenance supplies. A rating of zero is valid, and an unrated game shows no rating.
+
 **Bring them in** also fills in what this server does not know about each game from Provenance: description, developer, publisher, year, genre, region, language, release ID and system short name, and with them Provenance's title for a game that has only its file name. If you chose your own cover for a game in Provenance, it is brought in when the game has no cover here.
 
 - Nothing you set on this server is replaced. A game whose details or cover you edited here is left alone.

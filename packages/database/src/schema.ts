@@ -555,6 +555,17 @@ export const MIGRATIONS: readonly Migration[] = [
     ALTER TABLE play_history ADD COLUMN seconds_played INTEGER;
   `,
   },
+  {
+    version: 30,
+    sql: `CREATE TABLE cloud_game_preferences (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      entity_type TEXT NOT NULL CHECK (entity_type IN ('item','source')),
+      entity_id TEXT NOT NULL,
+      favorite INTEGER CHECK (favorite IN (0,1)),
+      rating INTEGER CHECK (rating BETWEEN -1 AND 5),
+      PRIMARY KEY (user_id, entity_type, entity_id)
+    );`,
+  },
 ];
 
 export const SCHEMA_VERSION = Math.max(...MIGRATIONS.map((entry) => entry.version));

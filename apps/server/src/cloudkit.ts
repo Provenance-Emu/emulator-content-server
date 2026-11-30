@@ -84,6 +84,8 @@ export interface CloudRom {
   /** When the game was last played in the app, and the counts it kept. */
   lastPlayedAt?: string | null;
   playCount?: number | null;
+  isFavorite?: boolean;
+  rating?: number;
   secondsPlayed?: number | null;
   /** The game record itself, and the details the app shows for the game. */
   recordName?: string | null;

@@ -80,6 +80,7 @@ interface Preview {
   gamesHere: number;
   ready: number;
   alreadyHere: number;
+  preferenceGames?: number;
   playedGames?: number;
   detailsToBring?: number;
   coversToBring?: number;
@@ -348,13 +349,13 @@ export function registerIcloudRoutes(
   }
 
   /** The games here that the reader's listing holds play history for. */
-  function playedHere(): Array<{
+  function gamesWithAccountData(): Array<{
     target: { entityType: 'item' | 'source'; id: string };
     rom: NonNullable<CloudSave['rom']>;
   }> {
     const found = [];
     for (const [gameId, rom] of reader.games) {
-      if (!rom.lastPlayedAt) continue;
+      if (!rom.lastPlayedAt && rom.isFavorite === undefined && rom.rating === undefined) continue;
       const game = locateGame(gameId, rom);
       if (!game) continue;
       found.push({
@@ -412,6 +413,7 @@ export function registerIcloudRoutes(
         saves: game.saves,
       }))
       .sort((a, b) => b.saves - a.saves || a.gameId.localeCompare(b.gameId));
+    const accountGames = source === 'mac' ? gamesWithAccountData() : [];
     return {
       checkedAt: new Date().toISOString(),
       source,
@@ -421,7 +423,15 @@ export function registerIcloudRoutes(
       gamesHere: games.size - unmatched.length,
       ready,
       alreadyHere,
-      ...(source === 'mac' ? { playedGames: playedHere().length, ...detailCounts() } : {}),
+      ...(source === 'mac'
+        ? {
+            playedGames: accountGames.filter(({ rom }) => rom.lastPlayedAt).length,
+            preferenceGames: accountGames.filter(
+              ({ rom }) => rom.isFavorite !== undefined || rom.rating !== undefined,
+            ).length,
+            ...detailCounts(),
+          }
+        : {}),
       unmatched: unmatched.slice(0, 50),
     };
   }
@@ -553,7 +563,9 @@ export function registerIcloudRoutes(
       // the counts it kept. It only ever moves forward, so bringing it in again changes nothing.
       if (source === 'mac' && !signal.aborted) {
         let updated = 0;
-        for (const { target, rom } of playedHere()) {
+        for (const { target, rom } of gamesWithAccountData()) {
+          if (rom.isFavorite !== undefined || rom.rating !== undefined)
+            catalog.importCloudGamePreferences(actor.userId, target, rom.isFavorite, rom.rating);
           if (
             rom.lastPlayedAt &&
             catalog.recordPlay(actor, target, rom.lastPlayedAt, {

@@ -154,6 +154,7 @@
         <div><dt>Already here</dt><dd>{status.preview.alreadyHere}</dd></div>
         <div><dt>Size in iCloud</dt><dd>{bytes(status.preview.bytes)}</dd></div>
       </dl>
+      {#if status.preview.preferenceGames}<p>Favorite or rating information for {status.preview.preferenceGames} matched games.</p>{/if}
       {#if status.preview.unmatched.length}
         <details>
           <summary>Saves for games not in your library ({status.preview.games - status.preview.gamesHere})</summary>
@@ -173,7 +174,7 @@
       {#if importing}
         <button type="button" disabled={working} onclick={() => void act(() => client.icloudCancelImport())}>Stop</button>
       {:else}
-        {#if status.preview?.ready || status.preview?.playedGames || status.preview?.detailsToBring}
+        {#if status.preview?.preferenceGames || status.preview?.ready || status.preview?.playedGames || status.preview?.detailsToBring}
           <button type="button" class="primary" disabled={working} onclick={() => void act(() => client.icloudImport())}>
             {status.preview.ready ? 'Bring them in' : 'Bring in history and details'}
           </button>

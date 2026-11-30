@@ -48,6 +48,8 @@ public struct GameDescription: Codable, Equatable, Sendable {
   public var genre: String?
   public var region: String?
   public var language: String?
+  public var isFavorite: Bool?
+  public var rating: Int64?
   public var releaseId: String?
   public var systemShortName: String?
   public var hasCustomCover: Bool?

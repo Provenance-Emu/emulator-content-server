@@ -715,6 +715,26 @@ export class CatalogDatabase {
     return this.transaction(() => recordPlay(this.db, actor, target, playedAt, facts));
   }
 
+  importCloudGamePreferences(
+    userId: string,
+    target: { entityType: 'item' | 'source'; id: string },
+    favorite?: boolean,
+    rating?: number,
+  ): void {
+    this.db
+      .prepare(`INSERT INTO cloud_game_preferences (user_id,entity_type,entity_id,favorite,rating)
+      VALUES (?,?,?,?,?) ON CONFLICT(user_id,entity_type,entity_id) DO UPDATE SET
+      favorite=COALESCE(excluded.favorite,cloud_game_preferences.favorite),
+      rating=COALESCE(excluded.rating,cloud_game_preferences.rating)`)
+      .run(
+        userId,
+        target.entityType,
+        target.id,
+        favorite === undefined ? null : Number(favorite),
+        rating ?? null,
+      );
+  }
+
   browseLibrary(input: BrowseSelection): {
     items: PlayedRecord[];
     next: BrowsePosition | null;
@@ -731,7 +751,25 @@ export class CatalogDatabase {
             selected.filter((key) => key.entity_type === 'item').map((key) => key.id),
           )
         : undefined;
+      const preferences =
+        input.category === 'games' && input.actor.kind === 'user'
+          ? this.db.prepare(
+              'SELECT favorite,rating FROM cloud_game_preferences WHERE user_id=? AND entity_type=? AND entity_id=?',
+            )
+          : null;
       const items: PlayedRecord[] = selected.map((key) => {
+        const preference =
+          input.actor.kind === 'user'
+            ? preferences?.get(input.actor.userId, key.entity_type, key.id)
+            : undefined;
+        const personal = {
+          ...(typeof preference?.favorite === 'number'
+            ? { isFavorite: Boolean(preference.favorite) }
+            : {}),
+          ...(typeof preference?.rating === 'number' && preference.rating >= 0
+            ? { rating: preference.rating }
+            : {}),
+        };
         const played = key.played_at
           ? {
               playedAt: key.played_at,
@@ -749,13 +787,14 @@ export class CatalogDatabase {
             item,
             previewAsset: key.preview_id ? this.getAsset(key.preview_id) : null,
             ...(downloads ? { romDownload: downloads.get(item.id) } : {}),
+            ...personal,
             ...played,
           };
         }
         if (key.entity_type === 'source') {
           const source = this.getSource(key.id);
           if (!source) throw new DomainError('not-found', 404, 'Source not found');
-          return { entityType: 'source', source, ...played };
+          return { entityType: 'source', source, ...personal, ...played };
         }
         const asset = this.getAsset(key.id);
         if (!asset) throw new DomainError('not-found', 404, 'Asset not found');
