@@ -112,14 +112,14 @@
     {#if working}<InlineNotice kind="status">Loading access settings…</InlineNotice>{:else}<button type="button" onclick={() => void load()}>Retry access settings</button>{/if}
   {:else}
     <h2>Network access</h2>
-    <p class="dim">Trusted devices can use libraries without signing in. Choose Everyone to require credentials on every connection.</p>
+    <p class="dim">Devices on an allowed network can browse without signing in. Pair with a PIN for a read token, or sign in with write access to make changes.</p>
     {#if policy && !policy.applies}<p class="dim">This server was started with public access: credentials are required regardless of this setting.</p>{/if}
     <form class="settings-form" onsubmit={(event) => { event.preventDefault(); void act(async () => {
       const next = await client.setAccess({ mode, subnets: mode === 'subnets' ? subnets.split(/\r?\n/).map(line => line.trim()).filter(Boolean) : [] });
       if (!disposed) policy = next;
     }, 'Network access saved.'); }}>
       <fieldset disabled={working}>
-        <FormField label="Who needs a login" id="network-mode">{#snippet children(attributes)}<select {...attributes} bind:value={mode}><option value="lan">Outside the local network</option><option value="subnets">Outside these networks</option><option value="token">Everyone</option></select>{/snippet}</FormField>
+        <FormField label="Who needs credentials to browse" id="network-mode">{#snippet children(attributes)}<select {...attributes} bind:value={mode}><option value="lan">Outside the local network</option><option value="subnets">Outside these networks</option><option value="token">Everyone</option></select>{/snippet}</FormField>
         {#if mode === 'subnets'}<FormField label="Trusted networks, one per line">{#snippet children(attributes)}<textarea {...attributes} bind:value={subnets} placeholder="192.168.1.0/24"></textarea>{/snippet}</FormField>{/if}
         <button type="submit">Save network access</button>
       </fieldset>

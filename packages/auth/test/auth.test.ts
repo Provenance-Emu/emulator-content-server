@@ -173,7 +173,7 @@ test('local trust covers private ranges and refuses the whole internet', () => {
       libraryId: 'lib',
       membership: 'owner',
     }),
-    true,
+    false,
   );
 });
 
