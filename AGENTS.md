@@ -10,7 +10,7 @@ This repository is the emulator content server. Keep changes inside the package 
 - Batch related changes on the existing branch/worktree. Do not create a PR per chunk or automatically dispatch multiple review seats. Use one proportionate review for authentication, storage, protocol, or concurrency risk; ordinary UI work does not need an exhaustive matrix.
 - Run a relevant small local test/build, commit and push when authorized, then update from feedback. Keep optional checks asynchronous and nonblocking unless the risk requires them. Do not repeat full monorepo, browser, Swift, Rust, native, emulator, or multi-OS pipelines for routine web work.
 - Merge/push directly to main when the user has authorized it. Create PRs only when requested or required. Honor actual branch protection and later explicit user instructions; queued optional checks are not merge gates.
-- Automatic CI runs one Linux verification with the high-severity dependency audit on main pushes and PRs. The full OS/browser/Swift/Docker/Trivy matrix and native CHD acceptance remain available through manual workflow dispatch.
+- Automatic CI runs one Linux verification with the high-severity dependency audit on main pushes and PRs. Swift client package changes also run the Apple XCFramework archive checks used by the consuming apps. The full server OS/browser/Swift/Docker/Trivy matrix and native CHD acceptance remain available through manual workflow dispatch.
 
 ## Ownership
 

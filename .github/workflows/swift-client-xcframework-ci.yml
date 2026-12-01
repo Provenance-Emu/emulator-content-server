@@ -1,6 +1,7 @@
 name: XCFramework CI
 
 on:
+  workflow_dispatch:
   pull_request:
     paths: &client_paths
       - Package.swift
@@ -20,6 +21,6 @@ concurrency:
 
 jobs:
   check:
-    uses: Provenance-Emu/.github/.github/workflows/check-xcframework.yml@792711d291597f74403294434b666c94b630d253
+    uses: Provenance-Emu/.github/.github/workflows/check-xcframework.yml@42ef2fa4394247c92689cf1f8eb187171473f6dc
     with:
       modules: EmulatorContentClient RomMClient
