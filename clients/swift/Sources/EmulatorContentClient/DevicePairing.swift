@@ -5,7 +5,7 @@ import Foundation
 public struct DevicePairingClient: Sendable {
     public typealias Transport = @Sendable (_ route: String, _ body: Data) async throws -> (Data, Int)
 
-    public enum Failure: Error, Equatable, LocalizedError {
+    @frozen public enum Failure: Error, Equatable, LocalizedError {
         case unavailable, expired, incorrectPIN, invalidResponse, response(Int)
 
         public var errorDescription: String? {
