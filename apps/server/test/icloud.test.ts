@@ -210,6 +210,13 @@ test('a preview counts saves without copying, and an import adds them beside wha
     const recordsPath = '/records?snapshot=' + counted.recordsSnapshot;
     const page = (await call('GET', recordsPath)).json();
     assert.equal(page.total, 5);
+    assert.equal(
+      (await call('GET', recordsPath + '&q=ONE.SVS&recordType=SaveState')).json().total,
+      1,
+    );
+    assert.equal((await call('GET', recordsPath + '&q=' + UPLOADED.toLowerCase())).json().total, 2);
+    assert.equal((await call('GET', recordsPath + '&recordType=ROM')).json().total, 0);
+    assert.equal((await call('GET', recordsPath + '&recordType=File')).statusCode, 400);
     assert.deepEqual(Object.keys(page.records[0]).sort(), [
       'gameId',
       'label',

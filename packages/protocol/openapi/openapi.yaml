@@ -759,6 +759,8 @@ paths:
       description: Owner-only metadata from a completed preview. Mac previews include ROM and SaveState records. Web previews include SaveState records.
       parameters:
         - { in: query, name: snapshot, required: true, schema: { type: string } }
+        - { in: query, name: q, schema: { type: string, maxLength: 512 }, description: "Case-insensitive substring of the title, filename or game ID." }
+        - { in: query, name: recordType, schema: { type: string, enum: [ROM, SaveState] } }
         - { in: query, name: offset, schema: { type: integer, minimum: 0, default: 0 } }
       responses:
         '200':
