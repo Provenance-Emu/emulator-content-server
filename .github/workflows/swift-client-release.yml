@@ -26,7 +26,7 @@ permissions:
 
 jobs:
   release:
-    uses: Provenance-Emu/.github/.github/workflows/release-xcframework.yml@5e8ad11fe3de272efb7cdcef387d88a4de131700
+    uses: Provenance-Emu/.github/.github/workflows/release-xcframework.yml@bd805e8c4967d9bd5963281be39e2ac30bed2e8f
     permissions:
       contents: write
     with:

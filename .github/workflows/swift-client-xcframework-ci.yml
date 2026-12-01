@@ -21,6 +21,6 @@ concurrency:
 
 jobs:
   check:
-    uses: Provenance-Emu/.github/.github/workflows/check-xcframework.yml@5e8ad11fe3de272efb7cdcef387d88a4de131700
+    uses: Provenance-Emu/.github/.github/workflows/check-xcframework.yml@bd805e8c4967d9bd5963281be39e2ac30bed2e8f
     with:
       modules: EmulatorContentClient RomMClient
