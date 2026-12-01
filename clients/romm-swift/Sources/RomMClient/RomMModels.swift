@@ -1,6 +1,6 @@
 import Foundation
 
-public enum RomMCredential: Codable, Sendable {
+@frozen public enum RomMCredential: Codable, Sendable {
     case none
     case token(String)
     case basic(username: String, password: String)
@@ -43,7 +43,7 @@ public struct RomMSavedLogin: Codable, Sendable {
     }
 }
 
-public enum RomMError: LocalizedError, Equatable {
+@frozen public enum RomMError: LocalizedError, Equatable {
     case invalidAddress
     case invalidCredential
     case insecureConnection

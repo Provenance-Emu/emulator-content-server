@@ -1792,14 +1792,14 @@ public struct IcloudStatus: Codable, Equatable, Sendable {
     public var connected: Bool
     public var container: String
     public var preview: IcloudPreview?
-    public var import: IcloudImport?
+    public var `import`: IcloudImport?
     public var reader: IcloudReader?
 
-    public init(connected: Bool, container: String, preview: IcloudPreview? = nil, import: IcloudImport? = nil, reader: IcloudReader? = nil) {
+    public init(connected: Bool, container: String, preview: IcloudPreview? = nil, `import`: IcloudImport? = nil, reader: IcloudReader? = nil) {
         self.connected = connected
         self.container = container
         self.preview = preview
-        self.import = import
+        self.`import` = `import`
         self.reader = reader
     }
 }

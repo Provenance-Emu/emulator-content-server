@@ -1,5 +1,7 @@
 import SwiftUI
+#if canImport(CoreImage)
 import CoreImage.CIFilterBuiltins
+#endif
 #if os(iOS) && !targetEnvironment(macCatalyst)
 import AVFoundation
 import VisionKit
@@ -43,7 +45,9 @@ public struct DevicePairingView: View {
                     Text("Enter this PIN in Settings → Devices on the server.")
                     Text(pin).font(.title.monospacedDigit())
                     if let url = legacyApprovalURL(pin) {
+                        #if canImport(CoreImage)
                         LegacyApprovalCode(value: url.absoluteString)
+                        #endif
                         #if !os(tvOS)
                         Link("Approve on the Server", destination: url)
                         #endif
@@ -144,6 +148,7 @@ public struct DevicePairingView: View {
     }
 }
 
+#if canImport(CoreImage)
 private struct LegacyApprovalCode: View {
     let value: String
 
@@ -162,6 +167,8 @@ private struct LegacyApprovalCode: View {
         }
     }
 }
+
+#endif
 
 #if os(iOS) && !targetEnvironment(macCatalyst)
 /// Scans a server address and invitation created on the server's home page.

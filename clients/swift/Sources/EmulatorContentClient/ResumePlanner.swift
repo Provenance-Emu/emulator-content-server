@@ -1,7 +1,7 @@
 import Foundation
 
 /// How a client should continue a partial content download.
-public enum DownloadInstruction: Equatable, Sendable {
+@frozen public enum DownloadInstruction: Equatable, Sendable {
     case append(offset: Int64)
     case restart
     case notModified
