@@ -4,6 +4,13 @@ name: Release XCFramework
 # at it. Tags are made here, not pushed by hand: a hand-pushed tag has no binary and
 # builds from source. https://github.com/Provenance-Emu/.github/blob/main/docs/xcframework-releases.md
 on:
+  push:
+    branches: [main]
+    paths:
+      - Package.swift
+      - clients/swift/**
+      - clients/romm-swift/**
+      - .github/workflows/swift-client-release.yml
   workflow_dispatch:
     inputs:
       version:
@@ -24,13 +31,55 @@ on:
 permissions:
   contents: read
 
+# Allocate the patch number while holding the same lock as publication.
+concurrency:
+  group: swift-client-publication
+  queue: max
+
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.select.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: select
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            echo "version=$REQUESTED_VERSION" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          latest=$(git tag --sort=-v:refname | sed -nE '/^[0-9]+[.][0-9]+[.][0-9]+$/p' | sed -n '1p')
+          if [[ -z "$latest" ]]; then
+            echo "version=0.0.1" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # The release tag points to a binary manifest commit on top of its source.
+          # A rerun or delayed older push must not publish the same source again.
+          if git merge-base --is-ancestor "$GITHUB_SHA" "$latest^"; then
+            gh release view "$latest" --json tagName
+            echo "Source already covered by $latest" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          echo "version=${latest%.*}.$((10#${latest##*.} + 1))" >> "$GITHUB_OUTPUT"
+
   release:
+    needs: version
+    if: needs.version.outputs.version != ''
     uses: Provenance-Emu/.github/.github/workflows/release-xcframework.yml@bd805e8c4967d9bd5963281be39e2ac30bed2e8f
     permissions:
       contents: write
     with:
-      version: ${{ inputs.version }}
-      ref: ${{ inputs.ref }}
-      dry_run: ${{ inputs.dry_run }}
+      version: ${{ needs.version.outputs.version }}
+      ref: ${{ inputs.ref || github.sha }}
+      dry_run: ${{ inputs.dry_run || false }}
       modules: EmulatorContentClient RomMClient
