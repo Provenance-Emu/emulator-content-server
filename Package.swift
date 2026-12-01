@@ -29,6 +29,10 @@ let libraryTypeFor: (String) -> Product.Library.LibraryType? = { module in
 
 let clientModules = ["EmulatorContentClient", "RomMClient"]
 let clientPaths = ["EmulatorContentClient": "clients/swift", "RomMClient": "clients/romm-swift"]
+if !buildFromSource, let release = binaryRelease {
+    precondition(Set(release.checksums.keys) == Set(clientPaths.keys), "Incomplete Swift client binary release")
+}
+
 let package = Package(
     name: "EmulatorContentClient",
     platforms: [.iOS(.v17), .tvOS(.v17), .macOS(.v14), .macCatalyst(.v17), .watchOS(.v10), .visionOS(.v1)],
