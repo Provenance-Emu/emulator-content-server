@@ -29,7 +29,7 @@ jobs:
         include:
           - { os: ubuntu-24.04, platform: linux, arch: x64, extension: tar.gz }
           - { os: windows-latest, platform: windows, arch: x64, extension: zip }
-          - { os: macos-15, platform: macos, arch: arm64, extension: tar.gz }
+          - { os: xcode-27, platform: macos, arch: arm64, extension: tar.gz }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     env:
@@ -71,7 +71,7 @@ jobs:
         include:
           - { os: ubuntu-24.04, platform: linux, arch: x64 }
           - { os: windows-latest, platform: windows, arch: x64 }
-          - { os: macos-15, platform: macos, arch: arm64 }
+          - { os: xcode-27, platform: macos, arch: arm64 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -120,8 +120,8 @@ jobs:
     if: >-
       !inputs.release_tag && github.ref == 'refs/heads/main' &&
       vars.ECS_NIGHTLY_MACOS_SIGNING == 'true'
-    # Sign the existing arm64 installer on the separate Intel runner pool.
-    runs-on: macos-15-intel
+    # Sign the existing arm64 installer on the Xcode 27 runner.
+    runs-on: xcode-27
     timeout-minutes: 40
     environment: nightly-macos-signing
     steps:
