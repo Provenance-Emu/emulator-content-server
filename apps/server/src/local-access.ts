@@ -37,6 +37,9 @@ export function admitLocal(context: ServerContext, request: FastifyRequest): Act
   const policy = context.catalog.accessPolicy();
   const level = trustedLevel(policy.mode, policy.subnets, peerAddress(request));
   if (!level) return null;
+  // Only read requests inherit a remote socket's network admission. Login and
+  // PIN pairing still handle their own unauthenticated POST requests.
+  if (level === 'member' && !['GET', 'HEAD', 'OPTIONS'].includes(request.method)) return null;
   return context.catalog.localActor(level);
 }
 

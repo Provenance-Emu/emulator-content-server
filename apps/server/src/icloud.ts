@@ -170,7 +170,11 @@ export function registerIcloudRoutes(
   });
   /** The same proof local owner sign-in asks for: this run's key, which only this user can read. */
   const readerKey = () => (context.localTrust ? (context.localOwnerKey ?? null) : null);
-  let records: { recordType: string; recordName: string; gameId: string; label: string }[] = [];
+  let records: {
+    summary: { recordType: string; recordName: string; gameId: string; label: string };
+    title: string;
+    filename: string;
+  }[] = [];
   let preview: Preview | null = null;
   let progress: ImportProgress | null = null;
   let running: AbortController | null = null;
@@ -437,20 +441,23 @@ export function registerIcloudRoutes(
         saves: game.saves,
       }))
       .sort((a, b) => b.saves - a.saves || a.gameId.localeCompare(b.gameId));
-    const nextRecords = saves.map(({ recordName, gameId, filename }) => ({
-      recordType: 'SaveState',
-      recordName,
-      gameId,
-      label: filename,
+    const nextRecords = saves.map(({ recordName, gameId, filename, rom }) => ({
+      summary: { recordType: 'SaveState', recordName, gameId, label: filename },
+      title: rom?.title ?? '',
+      filename,
     }));
     if (source === 'mac') {
       for (const [gameId, rom] of reader.games) {
         if (rom.recordName)
           nextRecords.push({
-            recordType: 'ROM',
-            recordName: rom.recordName,
-            gameId,
-            label: rom.title || rom.filename || gameId,
+            summary: {
+              recordType: 'ROM',
+              recordName: rom.recordName,
+              gameId,
+              label: rom.title || rom.filename || gameId,
+            },
+            title: rom.title ?? '',
+            filename: rom.filename ?? '',
           });
       }
     }
@@ -674,13 +681,29 @@ export function registerIcloudRoutes(
 
   app.get('/api/v1/icloud/records', async (request, reply) => {
     owner(request);
-    const { snapshot, offset = '0' } = request.query as { snapshot?: string; offset?: string };
+    const { snapshot, offset = '0', q = '', recordType } = request.query as Record<string, unknown>;
     if (!preview || snapshot !== preview.recordsSnapshot)
       throw new DomainError('conflict', 409, 'Refresh the iCloud preview to browse its records');
     if (typeof offset !== 'string' || !/^\d{1,8}$/.test(offset))
       throw new DomainError('invalid-body', 400, 'Invalid record offset');
     reply.header('Cache-Control', 'no-store');
-    return { records: records.slice(Number(offset), Number(offset) + 50), total: records.length };
+    if (
+      typeof q !== 'string' ||
+      q.length > 512 ||
+      (recordType !== undefined && recordType !== 'ROM' && recordType !== 'SaveState')
+    )
+      throw new DomainError('invalid-body', 400, 'Invalid record filters');
+    const term = q.trim().toLowerCase();
+    const matches = records.filter(
+      ({ summary, title, filename }) =>
+        (!recordType || summary.recordType === recordType) &&
+        (!term ||
+          [title, filename, summary.gameId].some((field) => field.toLowerCase().includes(term))),
+    );
+    return {
+      records: matches.slice(Number(offset), Number(offset) + 50).map((row) => row.summary),
+      total: matches.length,
+    };
   });
 
   app.post('/api/v1/icloud/preview', async (request) => {

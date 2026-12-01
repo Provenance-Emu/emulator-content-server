@@ -715,6 +715,13 @@ test('details and covers from the app fill what is missing and replace nothing c
     );
     assert.deepEqual(first.asked.sort(), ['rom_Badcover.nes', 'rom_Bare.nes']);
 
+    const snapshot = (await owner('GET', '')).json().preview.recordsSnapshot;
+    const browse = '/records?snapshot=' + snapshot + '&recordType=ROM&q=';
+    assert.equal((await owner('GET', browse + 'APP%20TITLE')).json().total, 2);
+    const byFile = (await owner('GET', browse + 'matched.nes')).json();
+    assert.equal(byFile.total, 1);
+    assert.equal(byFile.records[0].label, 'App title');
+
     // A game with nothing here takes the app's title and details, and its owner's cover.
     const filled = record(bare.id, 'metadata');
     assert.equal(filled?.providerId, 'provenance');

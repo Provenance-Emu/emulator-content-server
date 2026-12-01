@@ -704,10 +704,15 @@ export class ContentClient {
     return this.icloudSend('POST', '/preview');
   }
 
-  icloudRecords(snapshot: string, offset = 0): Promise<IcloudRecordPage> {
-    return this.getJson(
-      '/api/v1/icloud/records?' + new URLSearchParams({ snapshot, offset: String(offset) }),
-    );
+  icloudRecords(
+    snapshot: string,
+    offset = 0,
+    filters: { q?: string; recordType?: 'ROM' | 'SaveState' } = {},
+  ): Promise<IcloudRecordPage> {
+    const params = new URLSearchParams({ snapshot, offset: String(offset) });
+    if (filters.q) params.set('q', filters.q);
+    if (filters.recordType) params.set('recordType', filters.recordType);
+    return this.getJson('/api/v1/icloud/records?' + params);
   }
 
   /** Starts copying in the background. Read progress from `icloudStatus()`. */
