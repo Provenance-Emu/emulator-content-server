@@ -3,14 +3,14 @@ name = "ecs-tray"
 version = "0.1.6"
 description = "Menu-bar status for the emulator content server"
 edition = "2021"
-rust-version = "1.90"
+rust-version = "1.92"
 publish = false
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "~2.12.3", features = ["tray-icon"] }
+tauri = { version = "~2.13.0", features = ["tray-icon"] }
 # Keep these aligned with the JavaScript plugins in ../package.json.
 tauri-plugin-opener = "=2.5.1"
 tauri-plugin-process = "=2.3.1"
