@@ -14,13 +14,13 @@
   "dependencies": {
     "@ecs/client": "workspace:*",
     "@ecs/web": "workspace:*",
-    "@tauri-apps/api": "2.12.3",
+    "@tauri-apps/api": "2.13.0",
     "@tauri-apps/plugin-opener": "2.5.1",
     "@tauri-apps/plugin-process": "2.3.1"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "6.2.1",
-    "@tauri-apps/cli": "2.12.2",
+    "@tauri-apps/cli": "2.13.0",
     "svelte": "5.57.2",
     "svelte-check": "4.3.4",
     "vite": "7.3.7"
