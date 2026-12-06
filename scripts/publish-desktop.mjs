@@ -27,13 +27,31 @@ async function walk(directory) {
   }
   return files;
 }
-const candidates = await walk(source);
+
+async function directFiles(directory) {
+  const entries = await readdir(directory, { withFileTypes: true });
+  return entries.filter((entry) => entry.isFile()).map((entry) => join(directory, entry.name));
+}
+
 const assets = [];
 const checksums = [];
 for (const extension of suffixes) {
+  const directory =
+    platform === 'linux' ? join(source, extension === '.deb' ? 'deb' : 'appimage') : source;
+  const candidates = platform === 'linux' ? await directFiles(directory) : await walk(directory);
   const matches = candidates.filter((file) => extname(file) === extension);
-  if (matches.length !== 1)
-    throw new Error(`Expected one ${extension} installer, found ${matches.length}`);
+  if (matches.length !== 1) {
+    const matchingPaths =
+      matches.length ? matches.map((file) => `  ${file}`).join('\n') : '  (none)';
+    throw new Error(
+      [
+        `Expected one ${extension} installer, found ${matches.length}`,
+        `Searched: ${directory}`,
+        'Matching candidates:',
+        matchingPaths,
+      ].join('\n'),
+    );
+  }
   const label = platform === 'darwin' ? 'macos' : platform === 'win32' ? 'windows' : platform;
   const name = `Emulation-Server-${version}-${label}-${architecture}${extension}`;
   const target = join(output, name);

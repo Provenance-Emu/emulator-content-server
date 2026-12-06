@@ -8,6 +8,13 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const publisher = fileURLToPath(new URL('./publish-desktop.mjs', import.meta.url));
+
+function installerDirectory(source, suffix) {
+  return process.platform === 'linux'
+    ? join(source, suffix === '.deb' ? 'deb' : 'appimage')
+    : source;
+}
+
 test('staging nightly installers validates the set, names and hashes without invoking gh', async () => {
   const temporary = await mkdtemp(join(tmpdir(), 'ecs-installer-stage-'));
   const source = join(temporary, 'installers');
@@ -22,7 +29,11 @@ test('staging nightly installers validates the set, names and hashes without inv
   const bytes = Buffer.from('original generated installer fixture');
   try {
     await mkdir(source);
-    for (const suffix of suffixes) await writeFile(join(source, `generated${suffix}`), bytes);
+    for (const suffix of suffixes) {
+      const directory = installerDirectory(source, suffix);
+      await mkdir(directory, { recursive: true });
+      await writeFile(join(directory, `generated${suffix}`), bytes);
+    }
     // No gh executable is available. Staging must succeed without a remote operation.
     execFileSync(process.execPath, [publisher, 'nightly', source, '--stage-only'], {
       cwd: temporary,
@@ -42,7 +53,7 @@ test('staging nightly installers validates the set, names and hashes without inv
       assert.ok(sums.includes(`${digest}  ${name}\n`));
     }
     // Missing an expected installer must fail before publication or an incomplete asset set.
-    await rm(join(source, `generated${suffixes[0]}`));
+    await rm(join(installerDirectory(source, suffixes[0]), `generated${suffixes[0]}`));
     assert.throws(() =>
       execFileSync(process.execPath, [publisher, 'nightly', source, '--stage-only'], {
         cwd: temporary,
@@ -54,6 +65,82 @@ test('staging nightly installers validates the set, names and hashes without inv
     await rm(temporary, { recursive: true, force: true });
   }
 });
+
+const finalAppImage = 'Emulation Server_0.1.6_amd64.AppImage';
+const helperAppImages = [
+  'linuxdeploy-x86_64.AppImage',
+  'linuxdeploy-plugin-appimage-x86_64.AppImage',
+];
+
+for (const [description, finals] of [
+  ['Linux staging ignores both nested AppImage packaging helpers', [finalAppImage]],
+  ['Linux staging rejects helpers without a final AppImage', []],
+  [
+    'Linux staging rejects multiple final AppImages and lists their paths',
+    [finalAppImage, 'Emulation Server_0.1.7_amd64.AppImage'],
+  ],
+]) {
+  test(description, { skip: process.platform !== 'linux' }, async () => {
+    const temporary = await mkdtemp(join(tmpdir(), 'ecs-linux-installer-stage-'));
+    const source = join(temporary, 'bundle');
+    const appimages = join(source, 'appimage');
+    const helpers = join(appimages, 'tools');
+    const debs = join(source, 'deb');
+    const finalBytes = Buffer.from('generated final application installer');
+    const debBytes = Buffer.from('generated Debian installer');
+    try {
+      await mkdir(helpers, { recursive: true });
+      await mkdir(debs);
+      await writeFile(join(debs, 'Emulation Server_0.1.6_amd64.deb'), debBytes);
+      for (const helper of helperAppImages) {
+        await writeFile(join(helpers, helper), 'generated packaging helper, not an installer');
+      }
+      for (const final of finals) await writeFile(join(appimages, final), finalBytes);
+      // A matching directory or symlink is not a final regular file either.
+      await mkdir(join(appimages, 'directory.AppImage'));
+      await symlink(join('tools', helperAppImages[0]), join(appimages, 'linked-helper.AppImage'));
+      const result = spawnSync(process.execPath, [publisher, 'nightly', source, '--stage-only'], {
+        cwd: temporary,
+        env: { ...process.env, PATH: temporary },
+        encoding: 'utf8',
+        timeout: 10_000,
+      });
+      assert.ifError(result.error);
+      if (finals.length === 1) {
+        assert.equal(result.status, 0, result.stderr);
+        const output = join(temporary, 'dist-release/desktop');
+        const appName = `Emulation-Server-nightly-linux-${process.arch}.AppImage`;
+        const debName = `Emulation-Server-nightly-linux-${process.arch}.deb`;
+        const sumsName = `SHA256SUMS-desktop-linux-${process.arch}.txt`;
+        assert.deepEqual(await readFile(join(output, appName)), finalBytes);
+        assert.deepEqual(await readFile(join(output, debName)), debBytes);
+        assert.deepEqual((await readdir(output)).sort(), [appName, debName, sumsName].sort());
+        const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
+        assert.equal(
+          await readFile(join(output, sumsName), 'utf8'),
+          `${digest(debBytes)}  ${debName}\n${digest(finalBytes)}  ${appName}\n`,
+        );
+      } else {
+        assert.notEqual(result.status, 0);
+        assert.ok(
+          result.stderr.includes(`Expected one .AppImage installer, found ${finals.length}`),
+          result.stderr,
+        );
+        assert.ok(result.stderr.includes(`Searched: ${appimages}`), result.stderr);
+        assert.ok(result.stderr.includes('Matching candidates:'), result.stderr);
+        for (const final of finals) {
+          assert.ok(result.stderr.includes(join(appimages, final)), result.stderr);
+        }
+        if (finals.length === 0) assert.match(result.stderr, /\(none\)/);
+        for (const helper of helperAppImages) {
+          assert.ok(!result.stderr.includes(join(helpers, helper)), result.stderr);
+        }
+      }
+    } finally {
+      await rm(temporary, { recursive: true, force: true });
+    }
+  });
+}
 
 const signer = fileURLToPath(new URL('./sign-nightly-macos.sh', import.meta.url));
 
