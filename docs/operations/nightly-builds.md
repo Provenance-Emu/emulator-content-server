@@ -1,6 +1,6 @@
 # Nightly installation and testing
 
-Download from the stable [nightly release](https://github.com/Provenance-Emu/emulator-content-server/releases/tag/nightly). CI refreshes the server packages and desktop installers after the nightly matrix passes. The release notes link the exact source commit and build run. A failed matrix leaves the previous nightly in place. Back up your data before upgrading. Restoring that backup is required to downgrade a database.
+Download from the stable [nightly release](https://github.com/Provenance-Emu/emulator-content-server/releases/tag/nightly). CI refreshes the server packages and desktop installers after the nightly matrix passes. The release notes link the exact source commit and build run. A failed matrix leaves the previous nightly in place. Each published commit is also kept under a dated tag such as `nightly-2026.12.07`; the ten most recent stay on the [releases page](https://github.com/Provenance-Emu/emulator-content-server/releases) and the [website](https://provenance-emu.com/emulator-content-server/#install). The Swift client SDK is released separately under plain version tags such as `0.1.8`. Back up your data before upgrading. Restoring that backup is required to downgrade a database.
 
 ## Install with one command
 

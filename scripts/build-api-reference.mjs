@@ -57,7 +57,7 @@ await cp(sourceSite, site, { recursive: true });
 
 // Give the landing page fresh asset URLs when its controls or styles change.
 let landing = await readFile(new URL('index.html', sourceSite), 'utf8');
-for (const file of ['site.css', 'api-link.js', 'gallery.js', 'site-actions.js']) {
+for (const file of ['site.css', 'api-link.js', 'gallery.js', 'site-actions.js', 'releases.js']) {
   const contents = await readFile(new URL(file, sourceSite));
   const hash = createHash('sha256').update(contents).digest('hex').slice(0, 12);
   const extension = file.lastIndexOf('.');

@@ -377,6 +377,91 @@ h3 {
 .download-grid p {
   margin: 0 0 0.4rem;
 }
+.builds {
+  margin-top: 1.6rem;
+}
+.build-tabs {
+  display: inline-flex;
+  gap: 0.25rem;
+  margin-bottom: 1.2rem;
+  padding: 0.25rem;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 0.55rem;
+}
+.build-tabs[hidden] {
+  display: none;
+}
+.build-tabs button {
+  min-height: 2.4rem;
+  padding: 0.4rem 1rem;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 700;
+  background: none;
+  border: 0;
+  border-radius: 0.35rem;
+  cursor: pointer;
+}
+.build-tabs button[aria-pressed="true"] {
+  color: #121018;
+  background: var(--accent);
+}
+.build-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.3rem 1rem;
+}
+.build-head h3,
+.build-meta {
+  margin: 0;
+}
+.build-meta,
+.size,
+.build-name span {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.size {
+  font-weight: 400;
+  white-space: nowrap;
+}
+.build-history {
+  margin-top: 1rem;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 0.7rem;
+}
+.build-history summary {
+  padding: 0.9rem clamp(1.05rem, 2.4vw, 1.6rem);
+  font-weight: 700;
+  cursor: pointer;
+}
+.build-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.build-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.4rem 1.5rem;
+  padding: 0.8rem clamp(1.05rem, 2.4vw, 1.6rem);
+  border-top: 1px solid var(--line);
+}
+.build-name,
+.build-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 1rem;
+}
+.build-links {
+  font-size: 0.9rem;
+}
 .download-notes,
 .project-links {
   color: var(--muted);

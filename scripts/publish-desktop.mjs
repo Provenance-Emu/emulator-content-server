@@ -22,6 +22,8 @@ async function walk(directory) {
   const files = [];
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     const path = join(directory, entry.name);
+    // Tauri keeps linuxdeploy's own AppImages in bundle/appimage/tools.
+    if (entry.isDirectory() && entry.name === 'tools') continue;
     if (entry.isDirectory() && !entry.name.endsWith('.app')) files.push(...(await walk(path)));
     else if (entry.isFile()) files.push(path);
   }
@@ -33,7 +35,9 @@ const checksums = [];
 for (const extension of suffixes) {
   const matches = candidates.filter((file) => extname(file) === extension);
   if (matches.length !== 1)
-    throw new Error(`Expected one ${extension} installer, found ${matches.length}`);
+    throw new Error(
+      `Expected one ${extension} installer, found ${matches.length}: ${matches.join(', ')}`,
+    );
   const label = platform === 'darwin' ? 'macos' : platform === 'win32' ? 'windows' : platform;
   const name = `Emulation-Server-${version}-${label}-${architecture}${extension}`;
   const target = join(output, name);

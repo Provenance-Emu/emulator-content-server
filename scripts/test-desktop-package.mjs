@@ -23,6 +23,10 @@ test('staging nightly installers validates the set, names and hashes without inv
   try {
     await mkdir(source);
     for (const suffix of suffixes) await writeFile(join(source, `generated${suffix}`), bytes);
+    // Tauri 2.13 leaves its packaging tools beside the AppImage it builds.
+    await mkdir(join(source, 'appimage/tools'), { recursive: true });
+    for (const suffix of suffixes)
+      await writeFile(join(source, `appimage/tools/linuxdeploy-x86_64${suffix}`), 'tool');
     // No gh executable is available. Staging must succeed without a remote operation.
     execFileSync(process.execPath, [publisher, 'nightly', source, '--stage-only'], {
       cwd: temporary,

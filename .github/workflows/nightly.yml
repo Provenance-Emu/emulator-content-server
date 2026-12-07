@@ -226,6 +226,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      issues: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -275,7 +276,8 @@ jobs:
           # Runs on main serialize through the workflow concurrency group. Publish
           # this tested commit even if main advanced while installers were building.
           source scripts/nightly-release.sh
-          title=$(nightly_release_title)
+          export NIGHTLY_DATE=$(date -u +%F)
+          title=$(nightly_release_title "$GITHUB_SHA" "$NIGHTLY_DATE")
           mac_status=unavailable
           if [[ "$ECS_MACOS_SIGNED" == true ]]; then
             mac_status=fresh
@@ -309,4 +311,47 @@ jobs:
             gh release edit nightly --title "$title" --notes-file "$RUNNER_TEMP/nightly-notes.md" --prerelease --latest=false
           else
             gh release create nightly "${assets[@]}" --target "$GITHUB_SHA" --title "$title" --notes-file "$RUNNER_TEMP/nightly-notes.md" --prerelease --latest=false
+          fi
+
+          # Keep this build under its own dated tag so the releases page and the
+          # site can list it. The updater and installer only read "nightly" and
+          # "v*" tags. A commit is kept once, however often the schedule rebuilds it.
+          snapshot=$(nightly_snapshot_tag "$NIGHTLY_DATE")
+          kept=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/nightly-" \
+            --jq "[.[] | select(.object.sha == \"$GITHUB_SHA\")] | length")
+          if [[ "$kept" == 0 ]] && ! gh release view "$snapshot" >/dev/null 2>&1; then
+            snapshot_assets=()
+            for asset in "${assets[@]}"; do
+              case "${asset%%#*}" in
+                */Emulation-Server-*) snapshot_assets+=("$asset") ;;
+              esac
+            done
+            (cd dist-release/all && sha256sum Emulation-Server-*) > "$RUNNER_TEMP/SHA256SUMS.txt"
+            snapshot_mac=unavailable
+            if [[ "$mac_status" == fresh ]]; then snapshot_mac=fresh; fi
+            NIGHTLY_TAG=$snapshot write_nightly_notes "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$snapshot_mac" > "$RUNNER_TEMP/snapshot-notes.md"
+            gh release create "$snapshot" "${snapshot_assets[@]}" "$RUNNER_TEMP/SHA256SUMS.txt" --target "$GITHUB_SHA" \
+              --title "$(nightly_release_title "$GITHUB_SHA" "$NIGHTLY_DATE" "$snapshot")" \
+              --notes-file "$RUNNER_TEMP/snapshot-notes.md" --prerelease --latest=false
+          fi
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name' |
+            nightly_snapshots_to_prune 10 | while IFS= read -r old; do
+              gh release delete "$old" --cleanup-tag --yes ||
+                echo "::warning::Could not remove the old nightly $old."
+            done
+      - name: Refresh the pinned nightly issue
+        if: '!inputs.release_tag'
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NIGHTLY_ISSUE: '31'
+        run: |
+          source scripts/nightly-release.sh
+          nightly_status_block "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$(date -u +%F)" > "$RUNNER_TEMP/status.md"
+          gh issue view "$NIGHTLY_ISSUE" --json body --jq .body > "$RUNNER_TEMP/issue.md"
+          if nightly_replace_status "$RUNNER_TEMP/status.md" < "$RUNNER_TEMP/issue.md" > "$RUNNER_TEMP/issue-new.md"; then
+            gh issue edit "$NIGHTLY_ISSUE" --body-file "$RUNNER_TEMP/issue-new.md"
+          else
+            echo "::warning::Issue $NIGHTLY_ISSUE has no nightly status markers. Left unchanged."
           fi

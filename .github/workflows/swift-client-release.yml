@@ -83,3 +83,24 @@ jobs:
       ref: ${{ inputs.ref || github.sha }}
       dry_run: ${{ inputs.dry_run || false }}
       modules: EmulatorContentClient RomMClient
+
+  # The shared workflow names the release after its tag. Say what it is and link
+  # the server and desktop downloads, which live under other tags.
+  describe:
+    needs: [version, release]
+    if: needs.version.outputs.version != '' && !inputs.dry_run
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          source scripts/sdk-release-notes.sh
+          gh release view "$VERSION" --json body --jq .body |
+            sdk_release_notes "$GITHUB_REPOSITORY" "$VERSION" > "$RUNNER_TEMP/notes.md"
+          gh release edit "$VERSION" --title "$(sdk_release_title "$VERSION")" --notes-file "$RUNNER_TEMP/notes.md"
