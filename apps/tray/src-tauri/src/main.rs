@@ -1,6 +1,8 @@
 // Prevents a console window from opening alongside the app on Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg_attr(debug_assertions, allow(dead_code))]
+mod app_update;
 mod cli_tools;
 mod companion_apps;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -446,8 +448,17 @@ fn main() {
                     })
                     .build()?;
             }
+            // A build made with an update key uses the signed manifest on every platform.
+            // One made without it keeps the earlier macOS nightly updater.
+            #[cfg(not(debug_assertions))]
+            if app_update::enabled() {
+                app.handle().plugin(app_update::plugin())?;
+                app_update::start(app.handle().clone());
+            }
             #[cfg(all(target_os = "macos", target_arch = "aarch64", not(debug_assertions)))]
-            desktop_update::start(app.handle().clone());
+            if !app_update::enabled() {
+                desktop_update::start(app.handle().clone());
+            }
             Ok(())
         })
         .plugin(

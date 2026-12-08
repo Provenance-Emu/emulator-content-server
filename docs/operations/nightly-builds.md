@@ -70,6 +70,23 @@ Signed Apple Silicon nightlies installed in Applications check for updates at la
 
 **Settings → Updates → Desktop app updates** shows the installed build, last check, and available installer date. Windows and Linux check for a new installer while the library window is open. Use the downloads page to install it. The server's **Automatic** setting controls updates to the server and its bundled web interface.
 
+### Desktop updates on every platform
+
+Once the update key below is set, each desktop build updates itself on macOS, on Windows, and from a Linux AppImage. A nightly follows the nightly builds; a build made for a tagged release follows the newest tagged release, and takes a pre-release only when it is one itself. The app checks at launch and hourly, verifies the download against the public key built into it, installs it, and relaunches. On Windows the installer runs briefly. A Linux DEB install does not update itself; use the package from the downloads page. A build made without the key behaves as described above.
+
+The publishing job attaches `desktop-update.json` to the release. It lists, for each platform, the file to download and its signature (`scripts/desktop-update-manifest.mjs`). On macOS the file is the notarized app as `ecs-desktop-macos-arm64.app.tar.gz`.
+
+To turn this on, make one key pair and store it. The private key never goes in the repository:
+
+```sh
+pnpm --filter @ecs/tray tauri signer generate -w ~/.tauri/ecs-updater.key
+gh variable set ECS_UPDATER_PUBKEY < ~/.tauri/ecs-updater.key.pub
+gh secret set ECS_UPDATER_PRIVATE_KEY < ~/.tauri/ecs-updater.key
+gh secret set ECS_UPDATER_PRIVATE_KEY_PASSWORD
+```
+
+Keep a copy of the private key and its password somewhere safe. If it is lost, installed apps cannot be given a new key: everyone has to install once more from the downloads page. The first build after the key is set still arrives the old way; builds after that use the manifest.
+
 Linux and Windows nightly desktop installers are unsigned. When macOS signing is enabled, the macOS desktop installer is Developer ID signed and Apple notarized from the same commit as the server archives. Repositories with signing disabled retain their last notarized DMG and can download the unsigned desktop build as a workflow test artifact.
 
 When the signing certificate expires, the signing job fails and nothing is published. On a Mac whose login keychain holds a valid Developer ID Application certificate, run `scripts/rotate-macos-signing-secret.sh`. It picks the certificate that expires last, packs it alone under a password made for the occasion, and replaces `ECS_MACOS_SIGNING_P12` and `ECS_MACOS_SIGNING_PASSWORD` in the `nightly-macos-signing` environment. `--dry-run` uploads nothing. Then re-run the failed job.

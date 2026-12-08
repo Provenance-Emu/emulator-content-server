@@ -180,6 +180,7 @@ export interface PlayerInstallation {
   enabled: boolean;
   source: string;
   removable: boolean;
+  updateAvailable?: boolean;
 }
 
 export interface PlayerCatalogEntry {

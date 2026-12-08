@@ -289,6 +289,19 @@ paths:
         '400': { description: Invalid system-file archive or size. }
         '403': { description: Owner sign-in or managed emulator required. }
         '404': { description: Emulator is not installed. }
+  /api/v1/player/management/{id}/update:
+    post:
+      operationId: updatePlayer
+      tags: [Players]
+      description: Owner bearer only. Replace a managed emulator with the version the emulator list pins now. Its enabled and default settings and the system files added to it are kept; games and saves are untouched, and sessions already running keep their loaded bytes. Answers 409 when there is nothing newer.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Updated installation state.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlayerManagement' }
   /api/v1/player/management/{id}:
     patch:
       operationId: configurePlayer
@@ -3257,6 +3270,7 @@ components:
         enabled: { type: boolean }
         source: { type: string, enum: [managed, operator] }
         removable: { type: boolean }
+        updateAvailable: { type: boolean, description: 'True when the emulator list now pins a newer loader and program for this managed installation. Nothing changes until the owner calls updatePlayer.' }
     PlayerCatalogEntry:
       type: object
       required: [id, name, systems, description, available, reason, downloadBytes]

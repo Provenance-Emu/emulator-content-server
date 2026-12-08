@@ -59,6 +59,11 @@ function fixture() {
       if (patch.default) saved.defaultProfileId = id;
       return structuredClone(saved);
     },
+    async updatePlayer(id) {
+      calls.push(`update:${id}`);
+      for (const item of saved.items) if (item.profile.id === id) item.updateAvailable = false;
+      return structuredClone(saved);
+    },
     async removePlayer(id) {
       calls.push(`remove:${id}`);
       saved.items = saved.items.filter((item) => item.profile.id !== id);
@@ -564,4 +569,26 @@ test('a failed batch catalog callback requires refresh without retrying any inst
   assert.equal(changes, 2);
   assert.equal(get(settings).needsRefresh, false);
   assert.equal(f.calls.filter((call) => call.startsWith('install:')).length, 2);
+});
+
+test('an emulator is updated only when the server says a newer version is ready', async () => {
+  const f = fixture();
+  const managed = f.saved.items.find((item) => item.source === 'managed');
+  assert.ok(managed);
+  const settings = createEmulatorSettings(f.client, () => {});
+  await settings.load();
+  assert.equal(await settings.update(managed.profile.id), false);
+  assert.equal(await settings.update('operator'), false);
+  managed.updateAvailable = true;
+  await settings.load();
+  assert.equal(await settings.update(managed.profile.id), true);
+  assert.equal(
+    get(settings).listing?.items.find((item) => item.profile.id === managed.profile.id)
+      ?.updateAvailable,
+    false,
+  );
+  assert.deepEqual(
+    f.calls.filter((call) => call.startsWith('update:')),
+    [`update:${managed.profile.id}`],
+  );
 });

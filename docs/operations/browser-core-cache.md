@@ -164,3 +164,11 @@ The production dependency carries the extractor's License.txt. Its source and
 build recipe are pinned to the npm release's Git revision.
 [7z-wasm 1.2.0 source](https://github.com/use-strict/7z-wasm/tree/521d2cf93f5964f4e77b01049e19f1b29305c454),
 [build recipe](https://github.com/use-strict/7z-wasm/blob/521d2cf93f5964f4e77b01049e19f1b29305c454/build_in_docker.sh).
+
+## Updating an installed emulator
+
+An installed emulator stays on the version it was installed with until the owner updates it. When the emulator list that ships with the server pins a newer loader and program for a managed libretro core, **Settings → Emulators → Installed** shows **Update available** and an **Update** button. Updating downloads and verifies the pinned pair, then swaps it in as one step. The emulator keeps its enabled and default settings and any system files added to it. Games and saves are not touched, and a game already running keeps the earlier version until it is restarted. If the download fails, the installed version stays. `POST /api/v1/player/management/{id}/update` is the same action for an app.
+
+Cores published as a single package and emulators installed by the server administrator do not report updates.
+
+The list itself changes only with a server update. A weekly workflow (`.github/workflows/core-updates.yml`) downloads every libretro web core, starts each one in the production sandbox, and compares the result with the pinned list (`scripts/browser-core/upstream-update-report.mjs`). It reports newer builds and cores the server does not offer yet in one issue titled "Browser core updates from libretro". It changes nothing: refresh the pins from the attached audit with `scripts/browser-core/refresh-upstream-pins.mjs`, review, and merge.

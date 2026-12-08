@@ -60,6 +60,8 @@ jobs:
         shell: bash
         env:
           APPIMAGE_EXTRACT_AND_RUN: '1'
+          ECS_DESKTOP_CHANNEL: release
+          ECS_UPDATER_PUBKEY: ${{ vars.ECS_UPDATER_PUBKEY }}
         run: |
           case "$RUNNER_OS" in
             Windows) pnpm --filter @ecs/tray tauri build --ci --bundles msi ;;
@@ -74,3 +76,40 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           node scripts/publish-desktop.mjs "$RELEASE_TAG"
+      - if: inputs.release_tag != '' && runner.os == 'macOS' && vars.ECS_UPDATER_PUBKEY != ''
+        name: Publish the app archive the updater installs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          COPYFILE_DISABLE=1 tar -czf "$RUNNER_TEMP/ecs-desktop-macos-arm64.app.tar.gz" \
+            -C apps/tray/src-tauri/target/release/bundle/macos "Emulation Server.app"
+          gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/ecs-desktop-macos-arm64.app.tar.gz" --clobber
+
+  # Installed apps on the release channel read this manifest to update themselves.
+  update_manifest:
+    name: Sign the desktop update manifest
+    needs: native
+    if: inputs.release_tag != '' && inputs.os == 'all' && vars.ECS_UPDATER_PUBKEY != ''
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.ECS_UPDATER_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.ECS_UPDATER_PRIVATE_KEY_PASSWORD }}
+        run: |
+          : "${TAURI_SIGNING_PRIVATE_KEY:?Missing ECS_UPDATER_PRIVATE_KEY}"
+          version=${RELEASE_TAG#v}
+          mkdir -p "$RUNNER_TEMP/update" && cd "$RUNNER_TEMP/update"
+          for file in ecs-desktop-macos-arm64.app.tar.gz \
+            "Emulation-Server-$version-windows-x64.msi" "Emulation-Server-$version-linux-x64.AppImage"; do
+            gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$file"
+            npx --yes @tauri-apps/cli@2.13.0 signer sign "$file"
+          done
+          node "$GITHUB_WORKSPACE/scripts/desktop-update-manifest.mjs" "$RELEASE_TAG" . "$version"
+          gh release upload "$RELEASE_TAG" desktop-update.json --repo "$GITHUB_REPOSITORY" --clobber

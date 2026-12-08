@@ -1,0 +1,77 @@
+name: Browser core update check
+
+# Looks at libretro's web builds once a week: which pinned cores have newer files
+# and which cores the server does not offer yet. It reports in one issue and
+# changes nothing. Pins are refreshed and reviewed by hand, then installed
+# servers show Update next to each emulator.
+on:
+  schedule:
+    - cron: '41 7 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: core-update-check
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.30.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm --filter @ecs/web exec playwright install --with-deps chromium
+      - name: Download and start every libretro web core
+        # Headless and muted. A core that fails to start is reported, not fatal.
+        run: |
+          node scripts/browser-core/audit-libretro-web.mjs --output="$RUNNER_TEMP/core-audit" ||
+            echo "::warning::The audit ended with failures; reporting what it recorded."
+          test -f "$RUNNER_TEMP/core-audit/downloads.json"
+          test -f "$RUNNER_TEMP/core-audit/smokes.json"
+      - name: Compare with the pinned emulator list
+        id: report
+        run: |
+          node scripts/browser-core/upstream-update-report.mjs "$RUNNER_TEMP/core-audit" > "$RUNNER_TEMP/core-audit/report.md"
+          cat "$RUNNER_TEMP/core-audit/report.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: core-audit
+          path: |
+            ${{ runner.temp }}/core-audit/*.json
+            ${{ runner.temp }}/core-audit/*.md
+            ${{ runner.temp }}/core-audit/core_list.js
+          retention-days: 30
+      - name: Report in one issue
+        if: steps.report.outputs.changes != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: Browser core updates from libretro
+        run: |
+          {
+            cat "$RUNNER_TEMP/core-audit/report.md"
+            echo
+            echo "[Audit files from this run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)"
+          } > "$RUNNER_TEMP/issue.md"
+          number=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$TITLE\" in:title" \
+            --json number,title --jq "[.[] | select(.title == \"$TITLE\")][0].number // empty")
+          if [[ -n "$number" ]]; then
+            gh issue edit "$number" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/issue.md"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body-file "$RUNNER_TEMP/issue.md"
+          fi

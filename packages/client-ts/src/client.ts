@@ -867,6 +867,20 @@ export class ContentClient {
     if (!response.ok) throw await failure(response);
     return response.json() as Promise<PlayerManagement>;
   }
+  /** Replace an installed emulator with the version the emulator list offers now. */
+  async updatePlayer(id: string): Promise<PlayerManagement> {
+    const response = await fetch(
+      this.url(`/api/v1/player/management/${encodeURIComponent(id)}/update`),
+      {
+        method: 'POST',
+        headers: { ...this.headers(), 'content-type': 'application/json' },
+        body: '{}',
+        redirect: 'error',
+      },
+    );
+    if (!response.ok) throw await failure(response);
+    return response.json() as Promise<PlayerManagement>;
+  }
   configurePlayer(id: string, configuration: PlayerConfiguration): Promise<PlayerManagement> {
     validatePlayerId(id);
     return this.playerConfigurationRequest(id, configuration);

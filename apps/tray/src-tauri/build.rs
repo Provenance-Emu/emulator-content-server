@@ -1,4 +1,7 @@
 fn main() {
+    for name in ["ECS_UPDATER_PUBKEY", "ECS_DESKTOP_CHANNEL", "GITHUB_SHA"] {
+        println!("cargo:rerun-if-env-changed={name}");
+    }
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(&[
             "service_status",

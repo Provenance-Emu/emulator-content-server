@@ -146,6 +146,7 @@ export class PlayerManager {
         enabled: !this.settings.disabled.includes(id),
         source: this.managed.has(id) ? 'managed' : 'operator',
         removable: this.managed.has(id),
+        updateAvailable: this.updateFor(id) !== undefined,
       })),
       defaultProfileId: this.context.defaultPlayerProfileId,
       available: [
@@ -155,6 +156,22 @@ export class PlayerManager {
           .map(({ url: _, sha256: __, upstream: ___, provenance: ____, ...entry }) => entry),
       ],
     };
+  }
+  /**
+   * The list's entry for a managed installation whose loader and program are no longer the
+   * pair the list pins. Packages published as one archive carry no pair to compare, and an
+   * operator's own files are never replaced.
+   */
+  private updateFor(id: string): TrustedPlayer | undefined {
+    if (!this.managed.has(id) || this.localCatalog.has(id)) return undefined;
+    const entry = this.catalog.find((p) => p.id === id && p.available);
+    const pinned = entry?.upstream?.manifest.player?.web;
+    const installed = this.all.get(id)?.descriptor;
+    if (!pinned || !installed) return undefined;
+    return installed.loader.sha256 === pinned.loader.sha256 &&
+      installed.wasm.sha256 === pinned.wasm.sha256
+      ? undefined
+      : entry;
   }
   private serial<T>(operation: () => Promise<T>): Promise<T> {
     const result = this.tail.then(operation);
@@ -388,22 +405,122 @@ export class PlayerManager {
         throw new DomainError('not-found', 404, 'This emulator is not available to install yet');
       if (this.all.has(id)) throw new DomainError('conflict', 409, 'Emulator is already installed');
     });
-    // Reserve at most three packages through activation, including disk waits.
-    // Downloads overlap while publication retains the existing mutation ordering.
-    if (this.catalogPreparations < 3) this.catalogPreparations++;
-    else await new Promise<void>((resolve) => this.catalogWaiters.push(resolve));
-    try {
+    return this.prepared(async () => {
       const bytes = this.localCatalog.has(id)
         ? await this.localCatalog.read(id)
         : await this.packageCache.download(this.catalogSnapshot, id);
       // Recheck conflicts against current state before atomically activating.
       return await this.serial(() => this.installBytes(bytes));
+    });
+  }
+  /**
+   * Reserve at most three packages through activation, including disk waits.
+   * Downloads overlap while publication retains the existing mutation ordering.
+   */
+  private async prepared<T>(work: () => Promise<T>): Promise<T> {
+    if (this.catalogPreparations < 3) this.catalogPreparations++;
+    else await new Promise<void>((resolve) => this.catalogWaiters.push(resolve));
+    try {
+      return await work();
     } finally {
       // Hand the reserved slot directly to the next waiter so new arrivals cannot steal it.
       const next = this.catalogWaiters.shift();
       if (next) next();
       else this.catalogPreparations--;
     }
+  }
+  /** Replace a managed installation with the pair the list pins now. The owner asks for this. */
+  async update(id: string) {
+    const current = () => {
+      if (!this.all.has(id)) throw new DomainError('not-found', 404, 'Emulator is not installed');
+      if (!this.updateFor(id))
+        throw new DomainError('conflict', 409, 'This emulator is already up to date');
+    };
+    await this.serial(async () => current());
+    return this.prepared(async () => {
+      const bytes = await this.packageCache.download(this.catalogSnapshot, id);
+      return await this.serial(async () => {
+        current();
+        return this.replaceBytes(id, bytes);
+      });
+    });
+  }
+  private async replaceBytes(id: string, bytes: Uint8Array) {
+    const installed = this.all.get(id);
+    if (!installed) throw new DomainError('not-found', 404, 'Emulator is not installed');
+    const unusable = () =>
+      new DomainError(
+        'invalid-request',
+        400,
+        'The newer version of this emulator could not be used; the installed one was kept',
+      );
+    let parsed: ReturnType<typeof parsePlayerPackage>;
+    try {
+      parsed = parsePlayerPackage(bytes);
+    } catch {
+      throw unusable();
+    }
+    const web = parsed.manifest.player?.web;
+    if (parsed.manifest.id !== id || !web) throw unusable();
+    const source = join(this.root, id),
+      stage = join(this.context.dataDir, `player-staging-${randomUUID()}`),
+      next = join(stage, id),
+      retired = join(this.context.dataDir, `player-replaced-${randomUUID()}`);
+    const previous = parseManifest(
+      JSON.parse((await readRegular(source, 'plugin.json', 65536)).toString('utf8')),
+    );
+    const files = new Map<string, Uint8Array>(parsed.files);
+    // System files the owner added stay with the emulator, and win over a file of the same
+    // name that the newer version brings.
+    for (const spec of previous.player?.web?.assets ?? []) {
+      if (!/^system-[0-9a-f-]{36}\.bin$/.test(spec.file)) continue;
+      const value = installed.assets.get(spec.name);
+      if (!value) throw new Error('Missing player resource');
+      for (const bundled of web.assets)
+        if (bundled.name.toLowerCase() === spec.name.toLowerCase()) files.delete(bundled.file);
+      web.assets = web.assets.filter(
+        (bundled) => bundled.name.toLowerCase() !== spec.name.toLowerCase(),
+      );
+      web.assets.push(spec);
+      files.set(spec.file, value);
+    }
+    if (
+      web.assets.length > 16 ||
+      web.assets.reduce((total, asset) => total + (files.get(asset.file)?.length ?? 0), 0) >
+        32 * 1024 * 1024
+    )
+      throw new DomainError(
+        'conflict',
+        409,
+        'The newer version leaves no room for the system files added to this emulator; remove it and install it again',
+      );
+    let moved = false,
+      activated = false;
+    try {
+      await mkdir(next, { recursive: true });
+      await writeFile(join(next, 'plugin.json'), JSON.stringify(parsed.manifest), { flag: 'wx' });
+      for (const [file, value] of files) await writeFile(join(next, file), value, { flag: 'wx' });
+      try {
+        await loadPlayerProfiles(stage);
+      } catch {
+        throw unusable();
+      }
+      await rename(source, retired);
+      moved = true;
+      await rename(next, source);
+      activated = true;
+      const snapshot = await this.reload();
+      // Enabled, disabled and default are kept: the identifier does not change.
+      await this.persist(this.settings, snapshot);
+    } catch (error) {
+      if (activated) await rm(source, { recursive: true, force: true });
+      if (moved) await rename(retired, source);
+      throw error;
+    } finally {
+      await rm(stage, { recursive: true, force: true });
+    }
+    await rm(retired, { recursive: true, force: true });
+    return this.view();
   }
 }
 
@@ -491,6 +608,11 @@ export function registerPlayerManagement(app: FastifyInstance, context: ServerCo
       '/api/v1/player/management/install/:id',
       options,
       async (request) => manager.installCatalog(request.params.id),
+    );
+    router.post<{ Params: { id: string } }>(
+      '/api/v1/player/management/:id/update',
+      options,
+      async (request) => manager.update(request.params.id),
     );
     router.patch<{ Params: { id: string }; Body: PlayerConfiguration }>(
       '/api/v1/player/management/:id',

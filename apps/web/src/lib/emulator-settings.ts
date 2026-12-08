@@ -16,6 +16,7 @@ export type EmulatorManagementClient = Pick<
   | 'installPlayerSystemFile'
   | 'configurePlayer'
   | 'removePlayer'
+  | 'updatePlayer'
 >;
 export interface EmulatorBatchItem {
   id: string;
@@ -348,6 +349,16 @@ export function createEmulatorSettings(
         () => client.configurePlayer(id, configuration),
         'Saving emulator settings…',
         'Emulator settings saved. Changes apply the next time a game starts.',
+      );
+    },
+    update(id: string) {
+      const item = current.listing?.items.find((item) => item.profile.id === id);
+      if (!canChange() || item?.source !== 'managed' || !item.updateAvailable)
+        return Promise.resolve(false);
+      return mutate(
+        () => client.updatePlayer(id),
+        `Updating ${item.profile.name}…`,
+        `${item.profile.name} updated. Games already running keep the earlier version until they are restarted.`,
       );
     },
     remove(id: string) {

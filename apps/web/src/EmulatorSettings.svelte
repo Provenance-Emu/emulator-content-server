@@ -26,6 +26,7 @@
   let confirmingBulkRemoval = $state(false);
   const installable = $derived(($emulators.listing?.available ?? []).filter(entry => entry.available && !$emulators.listing?.items.some(item => item.profile.id === entry.id)));
   const visibleInstallable = $derived(installable.filter(entry => catalogEntries.some(visible => visible.id === entry.id)));
+  const updatable = $derived(($emulators.listing?.items ?? []).filter(item => item.source === 'managed' && item.updateAvailable));
   const removable = $derived(($emulators.listing?.items ?? []).filter(item => item.source === 'managed' && item.removable));
   const selectedInstalls = $derived(installable.filter(entry => installSelection.includes(entry.id)));
   const selectedRemovals = $derived(removable.filter(item => removeSelection.includes(item.profile.id)));
@@ -146,6 +147,9 @@
   {#if $emulators.listing}
     {#if selected === 'installed'}
       <h2>Installed emulators</h2>
+      {#if updatable.length > 0}
+        <InlineNotice>{updatable.length === 1 ? 'A newer version of 1 emulator is ready.' : `Newer versions of ${updatable.length} emulators are ready.`} Updating keeps its settings and system files. Your games and saves are not touched.</InlineNotice>
+      {/if}
       {#if removable.length > 0}
         <div class="emulator-bulk actions" aria-label="Bulk removal actions">
           <button type="button" disabled={locked} onclick={() => { removeSelection = removable.map(item => item.profile.id); }}>Select all removable</button>
@@ -177,7 +181,7 @@
                   Select {item.profile.name} for removal
                 </label>
               {/if}
-              <span class="emulator-state">{item.enabled ? 'Enabled' : 'Disabled'}{$emulators.listing.defaultProfileId === item.profile.id ? ' · Default' : ''}</span>
+              <span class="emulator-state">{item.enabled ? 'Enabled' : 'Disabled'}{$emulators.listing.defaultProfileId === item.profile.id ? ' · Default' : ''}{item.updateAvailable ? ' · Update available' : ''}</span>
             </div>
             <p class="dim">{systemNames(item.profile.systems)}{versionLabel(item.profile.buildVersion)}</p>
             <p class="dim">Formats {item.profile.contentExtensions.map(extension => `.${extension}`).join(', ')} · Up to {bytes(item.profile.maxContentBytes)} per game</p>
@@ -185,6 +189,8 @@
               <p class="dim">Installed by the server administrator. Manage this emulator on the server.</p>
             {:else}
               <div class="actions">
+                {#if item.updateAvailable}<button type="button" class="primary" disabled={locked} aria-label={`Update ${item.profile.name}`}
+                    onclick={event => void action(event, () => emulators.update(item.profile.id))}>Update</button>{/if}
                 <button type="button" disabled={locked} aria-label={`${item.enabled ? 'Disable' : 'Enable'} ${item.profile.name}`}
                   onclick={event => void action(event, () => emulators.configure(item.profile.id, { enabled: !item.enabled }))}>{item.enabled ? 'Disable' : 'Enable'}</button>
                 {#if $emulators.listing.defaultProfileId !== item.profile.id}<button type="button" disabled={locked || !item.enabled}

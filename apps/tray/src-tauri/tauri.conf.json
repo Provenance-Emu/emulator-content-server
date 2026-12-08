@@ -46,6 +46,11 @@
       "showMenuOnLeftClick": true
     }
   },
+  "plugins": {
+    "updater": {
+      "pubkey": ""
+    }
+  },
   "bundle": {
     "active": true,
     "targets": ["app", "dmg", "msi", "deb", "appimage"],

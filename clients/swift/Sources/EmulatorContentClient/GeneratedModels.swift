@@ -357,12 +357,14 @@ public struct PlayerInstallation: Codable, Equatable, Sendable {
     public var enabled: Bool
     public var source: String
     public var removable: Bool
+    public var updateAvailable: Bool?
 
-    public init(profile: WebPlayerDescriptor, enabled: Bool, source: String, removable: Bool) {
+    public init(profile: WebPlayerDescriptor, enabled: Bool, source: String, removable: Bool, updateAvailable: Bool? = nil) {
         self.profile = profile
         self.enabled = enabled
         self.source = source
         self.removable = removable
+        self.updateAvailable = updateAvailable
     }
 }
 

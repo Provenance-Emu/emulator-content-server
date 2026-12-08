@@ -98,6 +98,10 @@ jobs:
         shell: bash
         env:
           APPIMAGE_EXTRACT_AND_RUN: '1'
+          # With the public update key built in, the app updates itself from
+          # desktop-update.json. Without it the app is built as before.
+          ECS_DESKTOP_CHANNEL: nightly
+          ECS_UPDATER_PUBKEY: ${{ vars.ECS_UPDATER_PUBKEY }}
         run: |
           case "$RUNNER_OS" in
             Windows) pnpm --filter @ecs/tray tauri build --ci --bundles msi ;;
@@ -208,6 +212,17 @@ jobs:
           digest=$(shasum -a 256 "$image" | awk '{print $1}')
           jq -n --arg sha "$GITHUB_SHA" --arg digest "$digest" --argjson run "$GITHUB_RUN_NUMBER" \
             '{sha: $sha, sha256: $digest, run: $run}' > dist-release/desktop/ecs-desktop-macos-arm64.json
+      - name: Archive the notarized app for the updater
+        if: vars.ECS_UPDATER_PUBKEY != ''
+        shell: bash
+        run: |
+          # The updater replaces the app from an archive; it cannot open a disk image.
+          mount="$RUNNER_TEMP/ecs-update-mount"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" \
+            dist-release/desktop/Emulation-Server-nightly-macos-arm64.dmg >/dev/null
+          COPYFILE_DISABLE=1 tar -czf dist-release/desktop/ecs-desktop-macos-arm64.app.tar.gz \
+            -C "$mount" "Emulation Server.app"
+          hdiutil detach "$mount" >/dev/null
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-macos-arm64
@@ -258,6 +273,23 @@ jobs:
             test "$(wc -l < SHA256SUMS.txt)" -eq 6
           fi
           test "$(find . -name 'ecs-update-*.json' | wc -l)" -eq 3
+      - name: Sign desktop update files
+        if: ${{ !inputs.release_tag && vars.ECS_UPDATER_PUBKEY != '' }}
+        working-directory: dist-release/all
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.ECS_UPDATER_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.ECS_UPDATER_PRIVATE_KEY_PASSWORD }}
+        run: |
+          : "${TAURI_SIGNING_PRIVATE_KEY:?Missing ECS_UPDATER_PRIVATE_KEY}"
+          # Only this job holds the key. Each installed app checks its download
+          # against the public half built into it.
+          for file in ecs-desktop-macos-arm64.app.tar.gz \
+            Emulation-Server-nightly-windows-x64.msi Emulation-Server-nightly-linux-x64.AppImage; do
+            if test -f "$file"; then npx --yes @tauri-apps/cli@2.13.0 signer sign "$file"; fi
+          done
+          version=$(jq -r .version "$GITHUB_WORKSPACE/apps/tray/src-tauri/tauri.conf.json")
+          node "$GITHUB_WORKSPACE/scripts/desktop-update-manifest.mjs" nightly . "$version+$GITHUB_SHA"
+          rm -f ./*.sig
       - name: Attach server packages to the tagged release
         if: inputs.release_tag
         working-directory: dist-release/all

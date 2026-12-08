@@ -58,6 +58,8 @@ export interface PlayerInstallation {
   enabled: boolean;
   source: 'managed' | 'operator';
   removable: boolean;
+  /** The emulator list pins a newer loader and program. Absent on an older server. */
+  updateAvailable?: boolean;
 }
 export interface PlayerCatalogEntry {
   id: string;

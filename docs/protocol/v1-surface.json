@@ -152,6 +152,7 @@
     "POST /api/v1/library-jobs/:jobId/items/:sourceId/reviewed",
     "POST /api/v1/library-jobs/:jobId/resume",
     "POST /api/v1/player/isolated-sessions",
+    "POST /api/v1/player/management/:id/update",
     "POST /api/v1/player/management/install",
     "POST /api/v1/player/management/install/:id",
     "POST /api/v1/plays",
@@ -534,7 +535,8 @@
         "enabled",
         "profile",
         "removable",
-        "source"
+        "source",
+        "updateAvailable"
       ],
       "required": [
         "enabled",
