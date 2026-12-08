@@ -14,7 +14,8 @@
   const available = offer.available;
   let installed = $state(runsInstalled(scope));
   let outcome = $state('');
-  const advice = $derived(installAdvice({ browser, installed, promptAvailable: $available, secure }));
+  const windows = /Windows NT/.test(scope.navigator?.userAgent ?? '');
+  const advice = $derived(installAdvice({ browser, installed, promptAvailable: $available, secure, windows }));
   const missing = features.list()
     .filter(feature => !feature.available && feature.group !== 'Layout')
     .map(feature => ({ ...feature, help: abilityHelp(feature.id, { browser, secure }) }));

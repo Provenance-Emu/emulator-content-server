@@ -8,7 +8,7 @@
  */
 import type { FeatureId } from './browser-features.js';
 
-export type BrowserKind = 'ios' | 'android' | 'safari' | 'chromium' | 'firefox' | 'other';
+export type BrowserKind = 'ios' | 'android' | 'safari' | 'chromium' | 'edge' | 'firefox' | 'other';
 
 export interface BrowserScope {
   navigator?: { userAgent?: string; maxTouchPoints?: number; standalone?: boolean };
@@ -23,7 +23,9 @@ export function browserKind(scope: BrowserScope): BrowserKind {
   if (/iPhone|iPad|iPod/.test(agent) || touchMac) return 'ios';
   if (/Android/.test(agent)) return 'android';
   if (/Firefox\//.test(agent)) return 'firefox';
-  if (/Chrome\/|Chromium\/|Edg\//.test(agent)) return 'chromium';
+  // Edge is Chromium with its own menus and its own flags page.
+  if (/Edg\//.test(agent)) return 'edge';
+  if (/Chrome\/|Chromium\//.test(agent)) return 'chromium';
   if (/Safari\//.test(agent) && /Macintosh/.test(agent)) return 'safari';
   return 'other';
 }
@@ -56,6 +58,8 @@ export function installAdvice(input: {
   installed: boolean;
   promptAvailable: boolean;
   secure: boolean;
+  /** Firefox installs web apps on Windows only. */
+  windows?: boolean;
 }): InstallAdvice {
   if (input.installed) return { kind: 'installed' };
   if (input.promptAvailable) return { kind: 'prompt' };
@@ -87,17 +91,33 @@ export function installAdvice(input: {
         kind: 'steps',
         steps: [
           'Open the browser menu.',
-          'Choose Cast, save, and share (Apps in Edge).',
-          'Choose Install page as app. If it is not listed, choose Create shortcut and tick Open as window.',
+          'Choose Cast, save, and share.',
+          'Choose Install page as app.',
+        ],
+        note: input.secure ? '' : insecureNote,
+      };
+    case 'edge':
+      return {
+        kind: 'steps',
+        steps: [
+          'Open the browser menu.',
+          'Choose More tools, then Apps.',
+          'Choose Install this site as an app.',
         ],
         note: input.secure ? '' : insecureNote,
       };
     case 'firefox':
-      return {
-        kind: 'unavailable',
-        reason:
-          'Firefox on a computer does not install web apps. Open this address in Chrome, Edge, or Safari to install it.',
-      };
+      return input.windows
+        ? {
+            kind: 'steps',
+            steps: ['Click the web apps icon in the address bar.', 'Choose Add to taskbar.'],
+            note: 'Needs Firefox 143 or later. If the icon is missing, update Firefox.',
+          }
+        : {
+            kind: 'unavailable',
+            reason:
+              'Firefox installs web apps on Windows only. Open this address in Chrome, Edge, or Safari to install it.',
+          };
     default:
       return {
         kind: 'steps',
@@ -137,7 +157,8 @@ const CHROMIUM_DESKTOP_ONLY = new Set<string>(['input.hid', 'input.serial', 'inp
 
 const experimental: Record<BrowserKind, string> = {
   chromium:
-    'Update the browser first. If it is still missing, open chrome://flags (edge://flags in Edge), turn on Experimental WebAssembly, and restart the browser.',
+    'Update the browser first. If it is still missing, open chrome://flags, turn on Experimental WebAssembly, and restart the browser.',
+  edge: 'Update the browser first. If it is still missing, open edge://flags, turn on Experimental WebAssembly, and restart the browser.',
   safari:
     'Update Safari first. If it is still missing, open Safari › Settings › Advanced, tick Show features for web developers, then look for it under Feature Flags.',
   ios: 'Update iOS first. If it is still missing, open Settings › Apps › Safari › Advanced › Feature Flags and look for it there.',
@@ -149,10 +170,11 @@ const experimental: Record<BrowserKind, string> = {
 
 const webgpu: Record<BrowserKind, string> = {
   chromium:
-    'Update the browser first. If it is still missing, open chrome://flags (edge://flags in Edge), search for WebGPU, turn it on, and restart the browser.',
-  safari:
-    'Safari 26 and later have it. On an older Safari, open Safari › Settings › Advanced, tick Show features for web developers, then turn on WebGPU under Feature Flags.',
-  ios: 'iOS 26 and later have it. On an older version, open Settings › Apps › Safari › Advanced › Feature Flags and turn on WebGPU.',
+    'Update the browser first. If it is still missing, open chrome://flags, search for WebGPU, turn it on, and restart the browser.',
+  edge: 'Update the browser first. If it is still missing, open edge://flags, search for WebGPU, turn it on, and restart the browser.',
+  // Safari 26 ships it switched on; an older Safari has no dependable switch for it.
+  safari: 'Safari 26 and later have it. Update macOS or Safari to get it.',
+  ios: 'iOS 26 and later have it. Update iOS or iPadOS to get it.',
   android:
     'Update the browser first. If it is still missing, open chrome://flags, search for WebGPU, turn it on, and restart the browser.',
   firefox:
@@ -179,7 +201,7 @@ export function abilityHelp(
       kind: 'player',
       text: 'Only the player switches this on, when a game starts. The player’s own “This browser” list shows whether it worked.',
     };
-  if (CHROMIUM_DESKTOP_ONLY.has(id) && input.browser !== 'chromium')
+  if (CHROMIUM_DESKTOP_ONLY.has(id) && input.browser !== 'chromium' && input.browser !== 'edge')
     return {
       kind: 'elsewhere',
       text: 'Chrome and Edge on a computer have this. This browser has no setting for it.',

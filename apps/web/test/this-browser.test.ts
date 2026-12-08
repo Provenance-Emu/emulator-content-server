@@ -33,7 +33,7 @@ const agents: Record<string, [BrowserKind, { userAgent: string; maxTouchPoints?:
     },
   ],
   chrome: ['chromium', { userAgent: 'Mozilla/5.0 (Windows NT 10.0) Chrome/130.0 Safari/537.36' }],
-  edge: ['chromium', { userAgent: 'Mozilla/5.0 (Windows NT 10.0) Chrome/130.0 Edg/130.0' }],
+  edge: ['edge', { userAgent: 'Mozilla/5.0 (Windows NT 10.0) Chrome/130.0 Edg/130.0' }],
   android: ['android', { userAgent: 'Mozilla/5.0 (Linux; Android 15) Chrome/130.0 Mobile' }],
   firefox: ['firefox', { userAgent: 'Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Firefox/140.0' }],
   unknown: ['other', { userAgent: 'Unknown/0.1' }],
@@ -78,8 +78,14 @@ test('install advice prefers the browser’s own offer, then steps for this brow
   const secure = installAdvice({ ...base, secure: true });
   assert.equal(secure.kind === 'steps' && secure.note, '');
 
+  // Firefox installs web apps on Windows only.
   assert.equal(installAdvice({ ...base, browser: 'firefox', secure: true }).kind, 'unavailable');
-  for (const browser of ['ios', 'android', 'safari', 'chromium', 'other'] as const) {
+  const firefox = installAdvice({ ...base, browser: 'firefox', secure: true, windows: true });
+  assert.match(firefox.kind === 'steps' ? firefox.steps.join(' ') : '', /Add to taskbar/);
+  // Edge names its menus differently from Chrome.
+  const edge = installAdvice({ ...base, browser: 'edge', secure: true });
+  assert.match(edge.kind === 'steps' ? edge.steps.join(' ') : '', /Install this site as an app/);
+  for (const browser of ['ios', 'android', 'safari', 'chromium', 'edge', 'other'] as const) {
     const advice = installAdvice({ ...base, browser, secure: true });
     assert.ok(advice.kind === 'steps' && advice.steps.length >= 2, browser);
   }
@@ -95,9 +101,19 @@ test('a missing ability is explained by what would actually bring it back', () =
   assert.equal(abilityHelp('wasm.threads', chrome)?.kind, 'player');
   assert.match(abilityHelp('graphics.webgpu', chrome)?.text ?? '', /chrome:\/\/flags/);
   assert.match(
-    abilityHelp('graphics.webgpu', { browser: 'ios', secure: true })?.text ?? '',
+    abilityHelp('graphics.webgpu', { browser: 'edge', secure: true })?.text ?? '',
+    /edge:\/\/flags/,
+  );
+  assert.match(
+    abilityHelp('wasm.memory64', { browser: 'ios', secure: true })?.text ?? '',
     /Feature Flags/,
   );
+  // Safari 26 has WebGPU on; there is no dependable switch to point at on older versions.
+  assert.match(
+    abilityHelp('graphics.webgpu', { browser: 'ios', secure: true })?.text ?? '',
+    /Update/,
+  );
+  assert.equal(abilityHelp('input.hid', { browser: 'edge', secure: true }), null);
   assert.match(
     abilityHelp('wasm.memory64', { browser: 'firefox', secure: true })?.text ?? '',
     /about:config/,
@@ -109,7 +125,7 @@ test('a missing ability is explained by what would actually bring it back', () =
 });
 
 test('every ability with help is a real ability, and wording exists for every browser', () => {
-  const kinds: BrowserKind[] = ['ios', 'android', 'safari', 'chromium', 'firefox', 'other'];
+  const kinds: BrowserKind[] = ['ios', 'android', 'safari', 'chromium', 'edge', 'firefox', 'other'];
   for (const feature of FEATURES)
     for (const browser of kinds)
       for (const secure of [true, false]) {
