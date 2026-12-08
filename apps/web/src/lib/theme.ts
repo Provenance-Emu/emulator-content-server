@@ -31,10 +31,30 @@ export function readTheme(storage?: ThemeStorage): ThemeChoice {
   }
 }
 
+interface BarColor {
+  media: string;
+  content: string;
+}
+// --color-canvas for each theme. A meta tag cannot read a stylesheet token; keep them equal.
+const BAR = { dark: '#0f1012', light: '#f4f5f7' } as const;
+
+/**
+ * The browser toolbar and an installed window's title bar take their colour from the page's
+ * two theme-color tags, one per system appearance. A saved choice sets both to that theme.
+ */
+export function applyBarColor(choice: ThemeChoice, tags: Iterable<BarColor>): void {
+  for (const tag of tags) {
+    const own = tag.media.includes('light') ? 'light' : 'dark';
+    tag.content = BAR[choice === 'system' ? own : choice];
+  }
+}
+
 /** "system" leaves the attribute off so the stylesheet follows prefers-color-scheme. */
 export function applyTheme(choice: ThemeChoice, root: ThemeRoot = document.documentElement): void {
   if (choice === 'system') delete root.dataset.theme;
   else root.dataset.theme = choice;
+  if (typeof document !== 'undefined' && root === document.documentElement)
+    applyBarColor(choice, document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]'));
 }
 
 export function saveTheme(choice: ThemeChoice, storage?: ThemeStorage, root?: ThemeRoot): void {

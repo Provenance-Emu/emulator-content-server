@@ -12,6 +12,7 @@ export const settingsSections = [
   { id: 'activity', label: 'Activity', group: 'Server' },
   { id: 'status', label: 'Server status', group: 'Server' },
   { id: 'updates', label: 'Updates', group: 'Server' },
+  { id: 'browser', label: 'This browser', group: 'This device' },
 ] as const;
 
 export type SettingsSection = (typeof settingsSections)[number]['id'];

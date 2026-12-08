@@ -188,6 +188,15 @@ body {
 p {
   text-wrap: pretty;
 }
+/*
+ * The page draws edge to edge (viewport-fit=cover) so an installed copy has no letterbox.
+ * Keep content clear of a phone's notch in landscape and of the home bar. The insets are
+ * zero in an ordinary browser tab and in the desktop app.
+ */
+body {
+  padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px)
+    env(safe-area-inset-left, 0px);
+}
 
 main {
   max-width: 54rem;
@@ -2411,6 +2420,42 @@ details[open] > summary::before {
 .status-features li.on .icon {
   color: var(--color-success);
 }
+.browser-state {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+}
+.browser-state.on .icon {
+  color: var(--color-success);
+}
+.browser-steps {
+  display: grid;
+  gap: var(--space-2);
+  max-width: var(--content-measure);
+  margin: 0;
+  padding-inline-start: var(--space-5);
+}
+.browser-abilities {
+  display: grid;
+  gap: var(--space-3);
+  max-width: var(--content-measure);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.browser-abilities p {
+  margin: var(--space-1) 0 0;
+  color: var(--ink-dim);
+  font-size: var(--text-label);
+}
+.browser-everything {
+  margin-top: var(--space-4);
+}
+.browser-everything h3 {
+  margin: var(--space-3) 0 var(--space-1);
+  font-size: var(--text-label);
+}
 .link-list {
   display: grid;
   gap: 2px;
@@ -2558,6 +2603,9 @@ details[open] > summary::before {
   display: flex;
   justify-content: center;
   pointer-events: none;
+}
+.undo-toast-region {
+  bottom: calc(var(--space-4) + env(safe-area-inset-bottom, 0px));
 }
 .undo-toast {
   pointer-events: auto;

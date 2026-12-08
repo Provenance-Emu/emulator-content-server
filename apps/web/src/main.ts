@@ -2,12 +2,15 @@ import { ContentClient } from '@ecs/client';
 import { mount } from 'svelte';
 import App from './App.svelte';
 import type { ServerContext } from './lib/application';
+import { installPrompt } from './lib/install-prompt';
 import { createSessionStore } from './lib/session';
 import { readShellLocation, shellLocationSearch } from './lib/shell-navigation';
 import { applyTheme, readTheme } from './lib/theme';
 import './app.css';
 
 applyTheme(readTheme());
+// The browser offers installation once, early; keep the offer for Settings.
+installPrompt();
 
 const target = document.getElementById('app');
 if (!target) throw new Error('The page is missing its mount point');
@@ -31,6 +34,11 @@ function createBrowserContext(): ServerContext {
   };
 }
 export default mount(App, { target, props: { context: createBrowserContext() } });
+
+// Lets an installed copy open, and say the server is unreachable, without a connection.
+// Browsers allow it only at an https address or on the server's own computer.
+if (import.meta.env.PROD && window.isSecureContext && 'serviceWorker' in navigator)
+  void navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => {});
 
 // A development build is what `pnpm dev` serves. The bundle name changes when
 // the page is rebuilt, which is the signal to load the new one.

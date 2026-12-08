@@ -22,6 +22,7 @@
   import IcloudSaves from './IcloudSaves.svelte';
   import Trash from './Trash.svelte';
   import ServerUpdateSettings from './ServerUpdateSettings.svelte';
+  import BrowserSettings from './BrowserSettings.svelte';
 
   let {
     client, appState, updates, desktopUpdates, onback, onview, onrejected, context, server,
@@ -63,6 +64,8 @@
       : section.id === 'icloud' ? appState.owner && appState.hasSession && appState.capabilities?.features.icloudSaves === true
       : section.id === 'trash' ? appState.owner || appState.hasSession
       : section.id === 'updates' ? desktopUpdates || (appState.owner && appState.hasSession && updates)
+      // The desktop app is already installed and its window is not a browser to configure.
+      : section.id === 'browser' ? !desktopUpdates
       : appState.owner || section.id === 'status',
   ));
   const active = $derived(visibleSections.some(section => section.id === selected) ? selected : 'status');
@@ -91,7 +94,7 @@
       </select>
     </label>
     <nav class="settings-navigation ui-navigation" aria-label="Settings">
-      {#each ['Collection', 'Sharing', 'Server'] as group}
+      {#each ['Collection', 'Sharing', 'Server', 'This device'] as group}
         {@const sections = visibleSections.filter(section => section.group === group)}
         {#if sections.length}<div class="settings-navigation-group">
           <p class="nav-label">{group}</p>
@@ -142,6 +145,7 @@
     {:else if appState.owner && active === 'activity'}
       <h1>Activity</h1>
       <Audit {client} {noted} />
+    {:else if active === 'browser'}<BrowserSettings />
     {:else if active === 'updates'}<h1>Updates</h1>
       {#if desktopUpdates}{@render desktopUpdates()}{/if}
       {#if updates && appState.owner && appState.hasSession}<ServerUpdateSettings {updates} />{/if}

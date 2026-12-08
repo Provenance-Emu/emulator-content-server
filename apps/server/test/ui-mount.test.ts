@@ -85,6 +85,7 @@ test('the public isolated play document has its own policy and reuses unchanged 
     '<title>Player</title><script src="/ui/assets/player.js"></script>',
   );
   await writeFile(join(assets, 'assets', 'player.js'), 'export const player = true;');
+  await writeFile(join(assets, 'manifest.webmanifest'), '{"name":"Emulation Server"}');
   await withServer(assets, async ({ app }) => {
     const redirect = await app.inject({ url: '/play' });
     assert.equal(redirect.statusCode, 308);
@@ -104,9 +105,14 @@ test('the public isolated play document has its own policy and reuses unchanged 
     const ui = await app.inject({ url: '/ui/' });
     assert.equal(
       ui.headers['content-security-policy'],
-      "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
     );
     assert.equal(ui.headers['cross-origin-opener-policy'], undefined);
+    // A browser installs the interface from this description; it is public like the page.
+    const manifest = await app.inject({ url: '/ui/manifest.webmanifest' });
+    assert.equal(manifest.statusCode, 200);
+    assert.match(String(manifest.headers['content-type']), /^application\/manifest\+json/);
+    assert.equal(manifest.headers['cache-control'], 'no-cache');
     const script = await app.inject({ url: '/ui/assets/player.js' });
     assert.equal(script.statusCode, 200);
     assert.equal(script.headers['content-security-policy'], ui.headers['content-security-policy']);

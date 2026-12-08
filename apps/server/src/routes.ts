@@ -112,6 +112,8 @@ const UI_CONTENT_POLICY = [
   "style-src 'self'",
   "img-src 'self' data: blob:",
   "connect-src 'self'",
+  // Lets a browser read the install description beside the page. It names only this origin.
+  "manifest-src 'self'",
   "base-uri 'none'",
   "form-action 'none'",
   "frame-ancestors 'none'",

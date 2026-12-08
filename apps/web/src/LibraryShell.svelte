@@ -9,6 +9,7 @@
     readShellLocation, shellLocationSearch,
     type ShellLocation, type SettingsDestination, type SettingsSection,
   } from './lib/shell-navigation';
+  import { runsInstalled, type BrowserScope } from './lib/this-browser';
   import LibraryEditor from './LibraryEditor.svelte';
   import Login from './Login.svelte';
   import LibraryBrowser from './LibraryBrowser.svelte';
@@ -131,10 +132,12 @@
     rootId = nextRoot;
     settings = location.settings !== null;
     settingsSection = location.settings ?? 'libraries';
-    if (!state.owner && settingsSection !== 'webdav' && !(settingsSection === 'updates' && desktopUpdates)) settingsSection = 'status';
+    if (!state.owner && settingsSection !== 'webdav' && settingsSection !== 'browser' && !(settingsSection === 'updates' && desktopUpdates)) settingsSection = 'status';
     settingsLibraryId = state.libraries.some(library => library.id === location.settingsLibraryId) ? location.settingsLibraryId : '';
     drawer = false;
   }
+  // Offered in a browser tab only: the desktop app and an installed copy are already apps.
+  const installable = $derived(!desktopUpdates && !runsInstalled(globalThis as unknown as BrowserScope));
   function openSettings(destination: SettingsDestination = { section: 'libraries' }) {
     settingsSection = destination.section;
     settingsLibraryId = destination.libraryId ?? '';
@@ -346,6 +349,7 @@
       </button>{/if}
     {@render desktopApps?.()}
     <div class="nav-account">
+      {#if installable}<button type="button" onclick={() => openSettings({ section: 'browser' })}><Icon name="download" />Install app</button>{/if}
       <button type="button" onclick={() => { guide = $application.owner ? 'host' : 'join'; drawer = false; }}><Icon name="guide" />Setup guide</button>
       <button
         type="button"
