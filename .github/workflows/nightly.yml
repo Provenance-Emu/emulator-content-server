@@ -124,8 +124,10 @@ jobs:
     if: >-
       !inputs.release_tag && github.ref == 'refs/heads/main' &&
       vars.ECS_NIGHTLY_MACOS_SIGNING == 'true'
-    # Sign the existing arm64 installer on the Xcode 27 runner.
-    runs-on: xcode-27
+    # Signing needs codesign, notarytool and Swift 5.9, not the newest Xcode. The
+    # xcode-27 runners are scarce: this job twice waited fifteen minutes for one
+    # and was cancelled, so nothing was published.
+    runs-on: macos-15
     timeout-minutes: 40
     environment: nightly-macos-signing
     steps:

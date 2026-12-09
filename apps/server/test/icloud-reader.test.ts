@@ -38,6 +38,19 @@ function described(gameId: string, filename: string, changeTag = 'tag1'): Descri
 
 const bytesOf = (save: Described) => `bytes of ${save.recordName} at ${save.changeTag}`;
 
+/**
+ * The next save the server wants. It turns a listing into requests on its own time, so a
+ * poll that returns first with nothing to do is asked again.
+ */
+async function fetching(reader: Awaited<ReturnType<typeof fixture>>['reader'], ticket: string) {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const work = (await reader(ticket, 'GET', '/work')).json();
+    if (work.work === 'fetch') return work;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error('The server never asked for a save');
+}
+
 async function fixture(options: { readerSilentMs?: number } = {}) {
   const f = await libraryFixture({
     icloud: {
@@ -358,7 +371,7 @@ test('a save is taken once, a path in its name stays inside the game, and a twic
     assert.equal((await owner('POST', '/import')).statusCode, 202);
     assert.equal((await reader(ticket, 'GET', '/work')).json().work, 'list');
     await reader(ticket, 'POST', '/listing', { saves: [save, save], done: true });
-    const work = (await reader(ticket, 'GET', '/work')).json();
+    const work = await fetching(reader, ticket);
     assert.equal(work.work, 'fetch');
     const { requestId } = work.saves[0];
     assert.equal(
@@ -393,7 +406,7 @@ test('stopping an import while the Mac is fetching ends it and tells the Mac to 
     await owner('POST', '/import');
     await reader(ticket, 'GET', '/work');
     await reader(ticket, 'POST', '/listing', { saves: [described(GAME, 'one.svs')], done: true });
-    const { requestId } = (await reader(ticket, 'GET', '/work')).json().saves[0];
+    const { requestId } = (await fetching(reader, ticket)).saves[0];
     assert.equal((await owner('POST', '/import/cancel')).statusCode, 204);
     assert.equal((await finished()).state, 'cancelled');
     assert.equal((await reader(ticket, 'GET', '/work')).json().work, 'stop');
@@ -499,7 +512,7 @@ test('a save whose game the app hashed differently is matched by the game file i
     assert.equal((await owner('POST', '/import', { source: 'mac' })).statusCode, 202);
     assert.equal((await reader(ticket, 'GET', '/work')).json().work, 'list');
     await reader(ticket, 'POST', '/listing', { saves, done: true, games });
-    const work = (await reader(ticket, 'GET', '/work')).json();
+    const work = await fetching(reader, ticket);
     assert.equal(
       work.saves[0].recordName,
       saves[0]?.recordName,
