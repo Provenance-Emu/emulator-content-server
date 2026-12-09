@@ -1,0 +1,29 @@
+name: Retry the nightly
+
+# A nightly job is sometimes cancelled because GitHub never hands it a Mac
+# runner, and then nothing is published. Run the failed jobs again, twice at
+# most, so one missing runner does not cost a day's build.
+on:
+  workflow_run:
+    workflows: [Nightly distributions]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  retry:
+    if: >-
+      contains(fromJSON('["failure","cancelled"]'), github.event.workflow_run.conclusion) &&
+      github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          echo "Attempt $ATTEMPT of the nightly did not finish. Running its failed jobs again." >> "$GITHUB_STEP_SUMMARY"
+          gh run rerun "$RUN_ID" --repo "$GITHUB_REPOSITORY" --failed

@@ -70,6 +70,8 @@ Signed Apple Silicon nightlies installed in Applications check for updates at la
 
 **Settings → Updates → Desktop app updates** shows the installed build, last check, and available installer date. Windows and Linux check for a new installer while the library window is open. Use the downloads page to install it. The server's **Automatic** setting controls updates to the server and its bundled web interface.
 
+A nightly whose jobs fail or are cancelled, for example because no Mac runner was available, has its failed jobs run again automatically, twice at most (`.github/workflows/nightly-retry.yml`).
+
 ### Desktop updates on every platform
 
 Once the update key below is set, each desktop build updates itself on macOS, on Windows, and from a Linux AppImage. A nightly follows the nightly builds; a build made for a tagged release follows the newest tagged release, and takes a pre-release only when it is one itself. The app checks at launch and hourly, verifies the download against the public key built into it, installs it, and relaunches. On Windows the installer runs briefly. A Linux DEB install does not update itself; use the package from the downloads page. A build made without the key behaves as described above.
