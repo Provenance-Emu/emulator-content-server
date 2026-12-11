@@ -4,7 +4,7 @@ import test from 'node:test';
 import { DomainError } from '@ecs/domain';
 import { parsePlayerPackage } from '@ecs/plugins';
 import type { TrustedPlayer } from '../src/player-catalog.js';
-import { downloadCatalogPlayer } from '../src/player-download.js';
+import { downloadCatalogPlayer, PinnedCopyGone } from '../src/player-download.js';
 
 const loader = Buffer.from('export default async()=>({FS:{},callMain(){}});');
 const wasm = Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]);
@@ -206,4 +206,19 @@ test('only the exact mirrored bytes are requested from the mirror', async (t) =>
     }),
     /Untrusted emulator mirror/,
   );
+});
+
+test('a download cut short is a retry, not a copy that is no longer published', async (t) => {
+  const cut = (length: number) =>
+    new Response(loader.subarray(1), { headers: { 'content-length': String(length) } });
+  t.mock.method(globalThis, 'fetch', async () => cut(loader.length));
+  await assert.rejects(downloadCatalogPlayer(entry()), (error: unknown) => {
+    assert.ok(error instanceof DomainError);
+    assert.ok(!(error instanceof PinnedCopyGone));
+    assert.match(error.message, /Try again/);
+    return true;
+  });
+  // A smaller file than the pinned one is a different build.
+  t.mock.method(globalThis, 'fetch', async () => cut(loader.length - 1));
+  await assert.rejects(downloadCatalogPlayer(entry()), PinnedCopyGone);
 });

@@ -19,6 +19,9 @@ export function pinnedCopyGone() {
   );
 }
 
+const INTERRUPTED = 'The emulator download stopped before it finished. Try again.';
+/** How long the mirror may take to start answering before the pinned upstream address is tried. */
+const MIRROR_ANSWER_MS = 20_000;
 const UNREACHABLE = "Couldn't reach the emulator download. Check the connection and try again.";
 
 /** Shared by network redirects and operator-selected catalog validation. */
@@ -96,7 +99,12 @@ export async function downloadCatalogPlayer(
       let bytes: Buffer | null = null;
       if (mirror.sha256.has(resource.sha256)) {
         const url = mirrorUrl(mirror, resource.file);
-        const mirrored = await downloadPlayer(url, resource.sizeBytes, 'package').catch(() => null);
+        const mirrored = await downloadPlayer(
+          url,
+          resource.sizeBytes,
+          'package',
+          MIRROR_ANSWER_MS,
+        ).catch(() => null);
         if (mirrored && hash(mirrored) === resource.sha256) bytes = mirrored;
       }
       if (!bytes) {
@@ -206,20 +214,25 @@ async function downloadPlayer(
   initial: string,
   size: number,
   source: 'package' | 'upstream',
+  answerMs = 120000,
 ): Promise<Buffer> {
   const controller = new AbortController(),
     timer = setTimeout(() => controller.abort(), 120000);
+  // A source that never answers is given up on sooner than one that is slowly sending bytes.
+  let answer: NodeJS.Timeout | undefined;
   try {
     if (!Number.isSafeInteger(size) || size < 1 || size > PLAYER_PACKAGE_LIMIT)
       throw new Error('Invalid size');
     let url = initial;
     for (let redirects = 0; redirects <= 3; redirects++) {
       assertDownloadUrl(url, source);
+      answer = setTimeout(() => controller.abort(), answerMs);
       const response = await fetch(url, {
         redirect: 'manual',
         signal: controller.signal,
         headers: { accept: 'application/octet-stream' },
       });
+      clearTimeout(answer);
       if ([301, 302, 303, 307, 308].includes(response.status)) {
         await response.body?.cancel();
         const location = response.headers.get('location');
@@ -252,6 +265,9 @@ async function downloadPlayer(
       } finally {
         reader.releaseLock();
       }
+      // A server that promised the pinned size and sent less was cut off; the file is still there.
+      if (total < size && Number(response.headers.get('content-length')) === size)
+        throw new DomainError('invalid-request', 400, INTERRUPTED);
       if (total !== size)
         throw new PinnedCopyGone(
           'invalid-request',
@@ -266,5 +282,6 @@ async function downloadPlayer(
     throw new DomainError('invalid-request', 400, UNREACHABLE);
   } finally {
     clearTimeout(timer);
+    clearTimeout(answer);
   }
 }
