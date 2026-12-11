@@ -61,6 +61,7 @@ jobs:
         env:
           APPIMAGE_EXTRACT_AND_RUN: '1'
           ECS_DESKTOP_CHANNEL: release
+          ECS_DESKTOP_RELEASE: ${{ inputs.release_tag }}
           ECS_UPDATER_PUBKEY: ${{ vars.ECS_UPDATER_PUBKEY }}
         run: |
           case "$RUNNER_OS" in

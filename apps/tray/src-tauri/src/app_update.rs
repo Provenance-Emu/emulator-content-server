@@ -13,6 +13,9 @@ const MANIFEST: &str = "desktop-update.json";
 const KEY: Option<&str> = option_env!("ECS_UPDATER_PUBKEY");
 const CHANNEL: Option<&str> = option_env!("ECS_DESKTOP_CHANNEL");
 const COMMIT: Option<&str> = option_env!("GITHUB_SHA");
+/// The tag a release build was made from, such as `v0.1.7-alpha.1`. The installer's own
+/// version cannot carry `-alpha.1` on Windows, so it is recorded separately.
+const RELEASE: Option<&str> = option_env!("ECS_DESKTOP_RELEASE");
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Channel {
@@ -49,6 +52,12 @@ pub fn plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R, tauri_plugin
 fn nightly_differs(installed: &str, published: &Version) -> bool {
     let published = published.build.as_str();
     published.len() == 40 && published != installed
+}
+
+/// The version a release build compares against: its tag when it was built from one.
+fn installed_release(tag: Option<&str>, packaged: &Version) -> Version {
+    tag.and_then(|tag| Version::parse(tag.trim().trim_start_matches('v')).ok())
+        .unwrap_or_else(|| packaged.clone())
 }
 
 /// The manifest of the newest tagged release that has one. Pre-releases are offered only to
@@ -91,27 +100,31 @@ async fn releases() -> Result<serde_json::Value, String> {
 }
 
 async fn install(app: &tauri::AppHandle, channel: Channel) -> Result<bool, String> {
+    let installed = installed_release(RELEASE, &app.package_info().version);
     let endpoint = match channel {
         Channel::Nightly => {
             format!("https://github.com/{REPOSITORY}/releases/download/nightly/{MANIFEST}")
         }
-        Channel::Release => {
-            match release_manifest(&releases().await?, &app.package_info().version) {
-                Some(url) => url,
-                None => return Ok(false),
-            }
-        }
+        Channel::Release => match release_manifest(&releases().await?, &installed) {
+            Some(url) => url,
+            None => return Ok(false),
+        },
     };
     let endpoint = endpoint.parse().map_err(|_| "invalid manifest address")?;
     let mut builder = app
         .updater_builder()
         .endpoints(vec![endpoint])
         .map_err(|error| error.to_string())?;
-    if channel == Channel::Nightly {
-        let installed = COMMIT.unwrap_or_default();
-        builder = builder
-            .version_comparator(move |_, published| nightly_differs(installed, &published.version));
-    }
+    builder = match channel {
+        Channel::Nightly => {
+            let commit = COMMIT.unwrap_or_default();
+            builder
+                .version_comparator(move |_, published| nightly_differs(commit, &published.version))
+        }
+        Channel::Release => {
+            builder.version_comparator(move |_, published| published.version > installed)
+        }
+    };
     let updater = builder.build().map_err(|error| error.to_string())?;
     let Some(update) = updater.check().await.map_err(|error| error.to_string())? else {
         return Ok(false);
@@ -206,5 +219,20 @@ mod tests {
             Some("https://example.test/v0.11.0-beta.1")
         );
         assert_eq!(release_manifest(&json!({}), &stable), None);
+    }
+
+    #[test]
+    fn a_release_build_compares_its_tag_not_the_installer_version() {
+        let packaged = Version::parse("0.1.7").unwrap();
+        let installed = installed_release(Some("v0.1.7-alpha.1"), &packaged);
+        assert_eq!(installed, Version::parse("0.1.7-alpha.1").unwrap());
+        assert!(Version::parse("0.1.7-alpha.2").unwrap() > installed);
+        assert!(Version::parse("0.1.7").unwrap() > installed);
+        assert!(!installed.pre.is_empty());
+        assert_eq!(installed_release(None, &packaged), packaged);
+        assert_eq!(
+            installed_release(Some("not a version"), &packaged),
+            packaged
+        );
     }
 }
