@@ -8,6 +8,7 @@ import {
   createPlayerCatalogSnapshot,
   playerCatalogEntryId,
 } from '../src/player-catalog-snapshot.js';
+import { historicalUpstreamPlayerCatalog } from '../src/player-catalog-upstream.js';
 import { upstreamFixture } from './player-cache-fixture.js';
 
 const noticeReissueBytes = readFileSync(
@@ -185,7 +186,8 @@ test('retained legacy source mappings bind the exact audit bytes and package pin
         sdk.some((artifact) => artifact.sha256 === notice.sha256 && artifact.url === notice.url),
       );
   }
-  const upstream = playerCatalog.filter((entry) => entry.upstream);
+  // Cores added after this audit were never part of it.
+  const upstream = historicalUpstreamPlayerCatalog;
   assert.deepEqual(
     audit.upstream.profiles.map((p: { id: string }) => p.id).sort(),
     upstream.map((p) => p.id).sort(),

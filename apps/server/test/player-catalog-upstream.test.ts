@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { parseManifest } from '@ecs/plugins';
+import { PROVENANCE_SYSTEMS } from '@ecs/protocol';
 import { playerCatalog } from '../src/player-catalog.js';
 import { pairs20261211 } from '../src/player-catalog-2026-12-11.js';
+import { addedCorePins20261211 } from '../src/player-catalog-added-2026-12-11.js';
 import { upstreamCorePins } from '../src/player-catalog-upstream-data.js';
 
 test('PCSX ReARMed defaults to one matched official pair while retaining existing media/runtime limits', () => {
@@ -111,7 +113,7 @@ test('Jaguar catalog pins the 3.10.0 HLE package with Jaguar CD support', () => 
 
 test('upstream player catalog entries have valid pinned web-player manifests', () => {
   const entries = playerCatalog.filter((entry) => entry.upstream);
-  assert.equal(entries.length, 50);
+  assert.equal(entries.length, 79);
   for (const id of ['org.libretro.ecwolf', 'org.libretro.tyrquake', 'org.libretro.vitaquake2']) {
     const entry = entries.find((e) => e.id === id);
     assert.ok(entry);
@@ -238,7 +240,7 @@ test('requested Provenance systems have a player or an explicit installation blo
 
 test('catalog refresh retains byte caps, immutable metadata provenance and explicit startup-only limits', () => {
   assert.equal(new Set(upstreamCorePins.map((pin) => pin.id)).size, upstreamCorePins.length);
-  for (const pin of upstreamCorePins) {
+  for (const pin of [...upstreamCorePins, ...addedCorePins20261211]) {
     assert.ok(pin.loaderBytes <= 8 * 1024 * 1024);
     assert.ok(pin.wasmBytes <= 64 * 1024 * 1024);
     assert.match(
@@ -309,4 +311,19 @@ test('source-built ProSystem installs use the pinned notice-bearing buildbot rel
     profile.originalPackage.sha256,
     'd27dd1248abcda1598418b633f3e71f68fb11dcfb29757e7fb2eec48d0755d55',
   );
+});
+
+test('cores added from the 2026-12-11 nightly each play a known system and say what they need', () => {
+  const known = new Set(PROVENANCE_SYSTEMS.map((system) => system.identifier));
+  assert.equal(addedCorePins20261211.length, 29);
+  for (const pin of addedCorePins20261211) {
+    const entry = playerCatalog.find((candidate) => candidate.id === pin.id);
+    assert.ok(entry?.available, pin.id);
+    assert.ok(pin.systems.length === 1 && known.has(pin.systems[0] ?? ''), pin.id);
+    assert.deepEqual(entry.provenance?.artifacts, []);
+    for (const firmware of pin.firmware.filter((file) => !file.optional))
+      assert.ok(entry.description.includes(firmware.path.split('/').at(-1) ?? ''), pin.id);
+  }
+  const quasi = playerCatalog.find((entry) => entry.id === 'org.libretro.quasi88');
+  assert.equal(quasi?.upstream?.manifest.player?.web?.systemFilesDirectory, 'quasi88');
 });

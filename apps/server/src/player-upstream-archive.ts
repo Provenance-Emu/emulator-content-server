@@ -61,6 +61,8 @@ export const upstreamArchiveSources: readonly UpstreamArchiveSource[] = [
   },
 ];
 
+/** One loader and one program per core; the 2026-12-11 archive supplies 76 cores. */
+export const MAX_ARCHIVE_MEMBERS = 256;
 const MAX_ARCHIVE_BYTES = 800 * 1024 * 1024;
 const MAX_EXTRACTED_BYTES = 680 * 1024 * 1024;
 const PREPARATION_TIMEOUT = 10 * 60 * 1000;
@@ -353,7 +355,7 @@ export class PlayerUpstreamArchive {
       }
       if (!group.isDirectory()) throw archiveError('The managed emulator recovery cache is unsafe');
       const files = await readdir(join(path, 'retroarch'));
-      if (files.length > 128)
+      if (files.length > MAX_ARCHIVE_MEMBERS)
         throw archiveError('Emulator recovery cache exceeds its member limit');
       for (const name of files) {
         const info = await lstat(join(path, 'retroarch', name));
@@ -389,7 +391,7 @@ export class PlayerUpstreamArchive {
       const total = files.reduce((total, file) => total + file.sizeBytes, 0);
       if (
         !files.length ||
-        files.length > 128 ||
+        files.length > MAX_ARCHIVE_MEMBERS ||
         new Set(files.map((file) => file.file)).size !== files.length ||
         files.some(
           (file) =>

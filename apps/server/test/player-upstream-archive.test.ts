@@ -16,6 +16,7 @@ import { parsePlayerPackage } from '@ecs/plugins';
 import { PlayerPackageCache } from '../src/player-cache.js';
 import { createPlayerCatalogSnapshot } from '../src/player-catalog-snapshot.js';
 import {
+  MAX_ARCHIVE_MEMBERS,
   type UpstreamArchiveSource,
   upstreamArchiveSources,
 } from '../src/player-upstream-archive.js';
@@ -388,8 +389,13 @@ test('every built-in recovery resource matches its independently captured offici
     }[];
   };
   for (const source of upstreamArchiveSources) {
+    // Preparation refuses a source with more files than this, which would break every core in it.
+    const members = source.entries.flatMap((entry) => entry.upstream?.resources ?? []);
+    assert.ok(members.length <= MAX_ARCHIVE_MEMBERS, source.url);
+    assert.equal(new Set(members.map((member) => member.file)).size, members.length);
+    assert.ok(members.reduce((total, member) => total + member.sizeBytes, 0) <= 680 * 1024 * 1024);
     if (source.url.includes('2026-12-11')) {
-      assert.equal(source.entries.length, 47);
+      assert.equal(source.entries.length, 76);
       assert.ok(source.entries.some((entry) => entry.id === 'org.libretro.prboom'));
       assert.ok(
         source.entries.every(

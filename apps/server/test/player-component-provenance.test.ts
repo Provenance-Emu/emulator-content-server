@@ -199,10 +199,8 @@ test('upstream reconstruction receipts require complete pair equality and preser
   const prior = evidence('vecx-upstream-rebuild').record;
   assert.deepEqual(
     [...record.profiles.map((p: { id: string }) => p.id), prior.id].sort(),
-    playerCatalog
-      .filter((entry) => entry.upstream)
-      .map((entry) => entry.id)
-      .sort(),
+    // Cores added after these reconstructions were never part of them.
+    historicalUpstreamPlayerCatalog.map((entry) => entry.id).sort(),
   );
   const mismatches = record.profiles.filter(
     (profile: { status: string }) => profile.status === 'built-pair-mismatch',

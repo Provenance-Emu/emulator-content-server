@@ -15,19 +15,30 @@ Do not add an icon here from any other source without recording it below.
 5200.png  <-  xmb/monochrome/png/Atari - 5200.png
 7800.png  <-  xmb/monochrome/png/Atari - 7800.png
 appleII.png  <-  xmb/monochrome/png/Apple - II.png
+arduboy.png  <-  xmb/monochrome/png/Arduboy Inc - Arduboy.png
 atari8bit.png  <-  xmb/monochrome/png/Atari - 8-bit Family.png
 atarist.png  <-  xmb/monochrome/png/Atari - ST.png
+atomiswave.png  <-  xmb/monochrome/png/FBNeo - Arcade Games.png
+bk0010.png  <-  xmb/monochrome/png/Elektronika - BK-0010_BK-0011.png
+c128.png  <-  xmb/monochrome/png/Commodore - 128.png
 c64.png  <-  xmb/monochrome/png/Commodore - 64.png
+cdg.png  <-  xmb/monochrome/png/PocketCDG.png
 cdi.png  <-  xmb/monochrome/png/Philips - CD-i.png
+chailove.png  <-  xmb/monochrome/png/ChaiLove.png
+channelf.png  <-  xmb/monochrome/png/Fairchild - Channel F.png
+chip8.png  <-  xmb/monochrome/png/CHIP-8.png
 colecovision.png  <-  xmb/monochrome/png/Coleco - ColecoVision.png
 cps1.png  <-  xmb/monochrome/png/Capcom - CP System I.png
 cps2.png  <-  xmb/monochrome/png/Capcom - CP System II.png
 cps3.png  <-  xmb/monochrome/png/Capcom - CP System III.png
+dice.png  <-  xmb/monochrome/png/DICE.png
 doom.png  <-  xmb/monochrome/png/DOOM.png
 dos.png  <-  xmb/monochrome/png/DOS.png
 dreamcast.png  <-  xmb/monochrome/png/Sega - Dreamcast.png
 ds.png  <-  xmb/monochrome/png/Nintendo - Nintendo DS.png
 fds.png  <-  xmb/monochrome/png/Nintendo - Family Computer Disk System.png
+galaksija.png  <-  xmb/monochrome/png/Elektronika Inzenjering Galaksija.png
+gameandwatch.png  <-  xmb/monochrome/png/Handheld Electronic Game.png
 gamecube.png  <-  xmb/monochrome/png/Nintendo - GameCube.png
 gamegear.png  <-  xmb/monochrome/png/Sega - Game Gear.png
 gb.png  <-  xmb/monochrome/png/Nintendo - Game Boy.png
@@ -37,26 +48,37 @@ genesis.png  <-  xmb/monochrome/png/Sega - Mega Drive - Genesis.png
 intellivision.png  <-  xmb/monochrome/png/Mattel - Intellivision.png
 jaguar.png  <-  xmb/monochrome/png/Atari - Jaguar.png
 jaguarcd.png  <-  xmb/monochrome/png/Atari - Jaguar CD.png
+jumpnbump.png  <-  xmb/monochrome/png/Jump 'n Bump.png
+lowresnx.png  <-  xmb/monochrome/png/LowRes NX.png
+lutro.png  <-  xmb/monochrome/png/Lutro.png
 lynx.png  <-  xmb/monochrome/png/Atari - Lynx.png
 macintosh.png  <-  xmb/monochrome/png/Apple - Macintosh.png
 mame.png  <-  xmb/monochrome/png/MAME.png
 mastersystem.png  <-  xmb/monochrome/png/Sega - Master System - Mark III.png
 megaduck.png  <-  xmb/monochrome/png/Welback - Mega-Duck.png
+microw8.png  <-  xmb/monochrome/png/MicroW8.png
 msx.png  <-  xmb/monochrome/png/Microsoft - MSX.png
 msx2.png  <-  xmb/monochrome/png/Microsoft - MSX2.png
 music.png  <-  xmb/monochrome/png/music.png
 n64.png  <-  xmb/monochrome/png/Nintendo - Nintendo 64.png
+naomi.png  <-  xmb/monochrome/png/FBNeo - Arcade Games.png
+naomi2.png  <-  xmb/monochrome/png/FBNeo - Arcade Games.png
 neogeo.png  <-  xmb/monochrome/png/SNK - Neo Geo.png
 neogeocd.png  <-  xmb/monochrome/png/SNK - Neo Geo CD.png
 nes.png  <-  xmb/monochrome/png/Nintendo - Nintendo Entertainment System.png
 ngp.png  <-  xmb/monochrome/png/SNK - Neo Geo Pocket.png
 ngpc.png  <-  xmb/monochrome/png/SNK - Neo Geo Pocket Color.png
 odyssey2.png  <-  xmb/monochrome/png/Magnavox - Odyssey2.png
+p2000t.png  <-  xmb/monochrome/png/Philips - P2000T.png
 palmos.png  <-  xmb/monochrome/png/Mobile - Palm OS.png
+pc88.png  <-  xmb/monochrome/png/NEC - PC-88.png
 pc98.png  <-  xmb/monochrome/png/NEC - PC-98.png
 pce.png  <-  xmb/monochrome/png/NEC - PC Engine - TurboGrafx 16.png
 pcecd.png  <-  xmb/monochrome/png/NEC - PC Engine CD - TurboGrafx-CD.png
 pcfx.png  <-  xmb/monochrome/png/NEC - PC-FX.png
+pet.png  <-  xmb/monochrome/png/Commodore - PET.png
+pico8.png  <-  xmb/monochrome/png/PICO-8.png
+plus4.png  <-  xmb/monochrome/png/Commodore - Plus-4.png
 pokemonmini.png  <-  xmb/monochrome/png/Nintendo - Pokemon Mini.png
 ps2.png  <-  xmb/monochrome/png/Sony - PlayStation 2.png
 ps3.png  <-  xmb/monochrome/png/Sony - PlayStation 3.png
@@ -64,20 +86,25 @@ psp.png  <-  xmb/monochrome/png/Sony - PlayStation Portable.png
 psx.png  <-  xmb/monochrome/png/Sony - PlayStation.png
 quake.png  <-  xmb/monochrome/png/Quake.png
 quake2.png  <-  xmb/monochrome/png/Quake II.png
+retroarch.png  <-  xmb/monochrome/png/retroarch.png
 saturn.png  <-  xmb/monochrome/png/Sega - Saturn.png
 segacd.png  <-  xmb/monochrome/png/Sega - Mega-CD - Sega CD.png
 sg1000.png  <-  xmb/monochrome/png/Sega - SG-1000.png
 sgfx.png  <-  xmb/monochrome/png/NEC - PC Engine SuperGrafx.png
 snes.png  <-  xmb/monochrome/png/Nintendo - Super Nintendo Entertainment System.png
 supervision.png  <-  xmb/monochrome/png/Watara - Supervision.png
+tamagotchi.png  <-  xmb/monochrome/png/Bandai - Tamagotchi P1.png
+thomson.png  <-  xmb/monochrome/png/Thomson - MOTO.png
+ti83.png  <-  xmb/monochrome/png/Texas Instruments - TI-83.png
 tic80.png  <-  xmb/monochrome/png/TIC-80.png
+uzebox.png  <-  xmb/monochrome/png/Uzebox.png
+vaporspec.png  <-  xmb/monochrome/png/VaporSpec.png
 vb.png  <-  xmb/monochrome/png/Nintendo - Virtual Boy.png
 vectrex.png  <-  xmb/monochrome/png/GCE - Vectrex.png
+vic20.png  <-  xmb/monochrome/png/Commodore - VIC-20.png
+wasm4.png  <-  xmb/monochrome/png/WASM-4.png
 wii.png  <-  xmb/monochrome/png/Nintendo - Wii.png
 ws.png  <-  xmb/monochrome/png/Bandai - WonderSwan.png
 wsc.png  <-  xmb/monochrome/png/Bandai - WonderSwan Color.png
+x1.png  <-  xmb/monochrome/png/Sharp - X1.png
 zxspectrum.png  <-  xmb/monochrome/png/Sinclair - ZX Spectrum.png
-atomiswave.png  <-  xmb/monochrome/png/FBNeo - Arcade Games.png
-naomi.png  <-  xmb/monochrome/png/FBNeo - Arcade Games.png
-naomi2.png  <-  xmb/monochrome/png/FBNeo - Arcade Games.png
-retroarch.png  <-  xmb/monochrome/png/retroarch.png

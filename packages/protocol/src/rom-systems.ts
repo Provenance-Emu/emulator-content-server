@@ -465,6 +465,292 @@ const definitions = [
     names: ['TIC-80', 'tic80'],
     extensions: ['tic', 'zip'],
   },
+  {
+    id: 'com.provenance.arduboy',
+    names: ['Arduboy Inc - Arduboy', 'Arduboy', 'arduboy'],
+    extensions: ['arduboy'],
+    folderExtensions: ['hex'],
+  },
+  {
+    id: 'com.provenance.bk0010',
+    names: ['Elektronika BK', 'BK-0010', 'BK-0011', 'bk0010'],
+    extensions: [],
+  },
+  {
+    id: 'com.provenance.c128',
+    names: ['Commodore - 128', 'Commodore 128', 'C128', 'c128'],
+    extensions: [],
+    folderExtensions: [
+      'd64',
+      'd71',
+      'd80',
+      'd81',
+      'd82',
+      'g64',
+      'g41',
+      'x64',
+      't64',
+      'tap',
+      'prg',
+      'p00',
+      'crt',
+      'd6z',
+      'd7z',
+      'd8z',
+      'g6z',
+      'g4z',
+      'x6z',
+      'nib',
+      'nbz',
+      'd2m',
+      'd4m',
+      'cmd',
+      'vfl',
+      'vsf',
+    ],
+  },
+  {
+    id: 'com.provenance.cdg',
+    names: ['Karaoke CD+G', 'CD+G', 'CDG', 'cdg'],
+    extensions: ['cdg'],
+  },
+  {
+    id: 'com.provenance.chailove',
+    names: ['ChaiLove', 'chailove'],
+    extensions: ['chai', 'chailove'],
+  },
+  {
+    id: 'com.provenance.channelf',
+    names: ['Fairchild - Channel F', 'Fairchild Channel F', 'Channel F', 'channelf'],
+    extensions: ['chf'],
+  },
+  {
+    id: 'com.provenance.chip8',
+    names: ['CHIP-8', 'CHIP8', 'chip8'],
+    extensions: ['ch8', 'sc8', 'xo8'],
+  },
+  {
+    id: 'com.provenance.dice',
+    names: ['DICE Arcade', 'Arcade DICE'],
+    extensions: [],
+    folderExtensions: [
+      'dmy',
+      'k1',
+      'a1',
+      '6c',
+      'c6',
+      'd2',
+      's1',
+      'f4',
+      'a4',
+      '1da',
+      'da1',
+      'c4',
+      '4c',
+      '4d',
+      'd7',
+      'd4',
+    ],
+  },
+  {
+    id: 'com.provenance.galaksija',
+    names: ['Galaksija', 'galaksija'],
+    extensions: ['gal'],
+  },
+  {
+    id: 'com.provenance.gam4980',
+    names: ['GAM4980', 'gam4980'],
+    extensions: ['gam'],
+  },
+  {
+    id: 'com.provenance.gameandwatch',
+    names: ['Handheld Electronic Game', 'Game & Watch', 'Game and Watch', 'gameandwatch'],
+    extensions: ['mgw'],
+  },
+  {
+    id: 'com.provenance.jumpnbump',
+    names: ["Jump 'n Bump", 'Jump n Bump', 'jumpnbump'],
+    extensions: [],
+    folderExtensions: ['dat'],
+  },
+  {
+    id: 'com.provenance.lowresnx',
+    names: ['LowRes NX', 'lowresnx'],
+    extensions: ['nx'],
+  },
+  {
+    id: 'com.provenance.lutro',
+    names: ['Lutro', 'lutro'],
+    extensions: ['lutro'],
+    folderExtensions: ['love', 'lua'],
+  },
+  {
+    id: 'com.provenance.microw8',
+    names: ['MicroW8', 'microw8'],
+    extensions: ['uw8'],
+    folderExtensions: ['wasm'],
+  },
+  {
+    id: 'com.provenance.p2000t',
+    names: ['Philips - P2000T', 'Philips P2000T', 'P2000T', 'p2000t'],
+    extensions: [],
+    folderExtensions: ['cas'],
+  },
+  {
+    id: 'com.provenance.pc88',
+    names: ['NEC - PC-88', 'NEC - PC-8001 - PC-8801', 'PC-8801', 'PC-88', 'PC88', 'pc88'],
+    extensions: ['u88'],
+    folderExtensions: ['d88'],
+  },
+  {
+    id: 'com.provenance.pet',
+    names: ['Commodore - PET', 'Commodore PET', 'CBM PET'],
+    extensions: [],
+    folderExtensions: [
+      'd64',
+      'd71',
+      'd80',
+      'd81',
+      'd82',
+      'g64',
+      'g41',
+      'x64',
+      't64',
+      'tap',
+      'prg',
+      'p00',
+      'crt',
+      'd6z',
+      'd7z',
+      'd8z',
+      'g6z',
+      'g4z',
+      'x6z',
+      'nib',
+      'nbz',
+      'd2m',
+      'd4m',
+      'cmd',
+      'vfl',
+      'vsf',
+    ],
+  },
+  {
+    id: 'com.provenance.pico8',
+    names: ['PICO-8', 'PICO8', 'pico8'],
+    extensions: ['p8'],
+  },
+  {
+    id: 'com.provenance.plus4',
+    names: ['Commodore - Plus-4', 'Commodore Plus/4', 'Plus/4', 'Plus4', 'plus4'],
+    extensions: [],
+    folderExtensions: [
+      'd64',
+      'd71',
+      'd80',
+      'd81',
+      'd82',
+      'g64',
+      'g41',
+      'x64',
+      't64',
+      'tap',
+      'prg',
+      'p00',
+      'crt',
+      'd6z',
+      'd7z',
+      'd8z',
+      'g6z',
+      'g4z',
+      'x6z',
+      'nib',
+      'nbz',
+      'd2m',
+      'd4m',
+      'cmd',
+      'vfl',
+      'vsf',
+    ],
+  },
+  {
+    id: 'com.provenance.tamagotchi',
+    names: ['Bandai - Tamagotchi', 'Tamagotchi', 'tamagotchi'],
+    extensions: [],
+    folderExtensions: ['b', 'rom'],
+  },
+  {
+    id: 'com.provenance.thomson',
+    names: ['Thomson - MOTO', 'Thomson MO/TO', 'Thomson', 'thomson'],
+    extensions: ['k7', 'm7', 'm5'],
+    folderExtensions: ['fd', 'sap', 'rom'],
+  },
+  {
+    id: 'com.provenance.ti83',
+    names: ['Texas Instruments TI-83', 'TI-83', 'TI83', 'ti83'],
+    extensions: ['8xp', '8xk', '8xg'],
+  },
+  {
+    id: 'com.provenance.uzebox',
+    names: ['Uzebox', 'uzebox'],
+    extensions: ['uze'],
+  },
+  {
+    id: 'com.provenance.vaporspec',
+    names: ['VaporSpec', 'vaporspec'],
+    extensions: ['vaporbin'],
+  },
+  {
+    id: 'com.provenance.vic20',
+    names: ['Commodore - VIC-20', 'Commodore VIC-20', 'VIC-20', 'VIC20', 'vic20'],
+    extensions: [],
+    folderExtensions: [
+      'd64',
+      'd71',
+      'd80',
+      'd81',
+      'd82',
+      'g64',
+      'g41',
+      'x64',
+      't64',
+      'tap',
+      'prg',
+      'p00',
+      'crt',
+      'd6z',
+      'd7z',
+      'd8z',
+      'g6z',
+      'g4z',
+      'x6z',
+      'nib',
+      'nbz',
+      'd2m',
+      'd4m',
+      'cmd',
+      'vfl',
+      'vsf',
+      '20',
+      '40',
+      '60',
+      'a0',
+      'b0',
+      'rom',
+    ],
+  },
+  {
+    id: 'com.provenance.wasm4',
+    names: ['WASM-4', 'WASM4', 'wasm4'],
+    extensions: [],
+    folderExtensions: ['wasm'],
+  },
+  {
+    id: 'com.provenance.x1',
+    names: ['Sharp - X1', 'Sharp X1'],
+    extensions: ['dx1', '2d'],
+    folderExtensions: ['2hd', 'tfd', 'd88', '88d', 'hdm', 'xdf', 'dup', 'tap', 'cmd'],
+  },
 ] as const;
 const normalize = (value: string) =>
   value
@@ -490,6 +776,21 @@ export interface RomSystemDetection {
   basis: 'extension' | 'folder' | 'unknown';
   candidates: string[];
 }
+/**
+ * File types a system shares with others or with ordinary files (.rom, .wasm, .dat). They
+ * name a game only inside a folder named for that system.
+ */
+function folderExtensions(systemId: string | null): readonly string[] {
+  const definition = definitions.find((s) => s.id === systemId) as
+    | { folderExtensions?: readonly string[] }
+    | undefined;
+  return definition?.folderExtensions ?? [];
+}
+const folderOnly = new Set(
+  definitions.flatMap(
+    (s) => (s as { folderExtensions?: readonly string[] }).folderExtensions ?? [],
+  ),
+);
 /** Names are hints, never a claim that a shared disc container identifies a console. */
 export function detectRomSystem(path: string): RomSystemDetection {
   const parts = path.replaceAll('\\', '/').split('/');
@@ -530,7 +831,10 @@ export function detectRomSystem(path: string): RomSystemDetection {
   }
   if (
     hinted &&
-    (containers.has(extension) || candidates.length !== 1 || candidates.includes(hinted))
+    (containers.has(extension) ||
+      candidates.length !== 1 ||
+      candidates.includes(hinted) ||
+      folderExtensions(hinted).includes(extension))
   )
     return { systemId: hinted, basis: 'folder', candidates: [...new Set([hinted, ...candidates])] };
   // Genesis cores also accept Game Gear bytes; .gg still names the Game Gear platform.
@@ -542,8 +846,12 @@ export function detectRomSystem(path: string): RomSystemDetection {
 }
 export function isRomExtension(path: string): boolean {
   const extension = path.toLowerCase().split('.').at(-1) ?? '';
-  return (
+  if (
     containers.has(extension) ||
     definitions.some((s) => (s.extensions as readonly string[]).includes(extension))
-  );
+  )
+    return true;
+  if (!folderOnly.has(extension) || !/[\\/]/.test(path)) return false;
+  const detected = detectRomSystem(path);
+  return detected.basis === 'folder' && folderExtensions(detected.systemId).includes(extension);
 }

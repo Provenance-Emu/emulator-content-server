@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { addedCorePins20261211 } from '../../apps/server/dist/src/player-catalog-added-2026-12-11.js';
 import { upstreamCorePins } from '../../apps/server/dist/src/player-catalog-upstream-data.js';
 export function refreshedPin(pin, record, smoke, date) {
   const core = pin.module.replace(/_libretro\.wasm$/, '');
@@ -55,7 +56,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     records = JSON.parse(await readFile(join(directory, 'downloads.json'), 'utf8')),
     smokes = JSON.parse(await readFile(join(directory, 'smokes.json'), 'utf8'));
   const refreshed = [];
-  for (const pin of upstreamCorePins) {
+  // The reviewed set first, then the cores added later; the snapshot keeps that order.
+  for (const pin of [...upstreamCorePins, ...addedCorePins20261211]) {
     const core = pin.module.replace(/_libretro\.wasm$/, ''),
       record = records.find((row) => row.core === core);
     const next = refreshedPin(

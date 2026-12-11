@@ -10,7 +10,7 @@ import {
   type PlayerCatalogSnapshot,
 } from './player-catalog-snapshot.js';
 import { validateCatalogPlayerDescriptor } from './player-download.js';
-import { MAX_PLAYER_PROFILES } from './player-limits.js';
+import { MAX_PLAYER_CATALOG_ENTRIES } from './player-limits.js';
 
 const MAX_BYTES = 1024 * 1024;
 const SHA256 = /^[a-f0-9]{64}$/;
@@ -174,7 +174,7 @@ export function parsePlayerCatalogSnapshot(
       raw.schemaVersion !== 1 ||
       raw.id !== expectedId ||
       !Array.isArray(raw.entries) ||
-      raw.entries.length > MAX_PLAYER_PROFILES
+      raw.entries.length > MAX_PLAYER_CATALOG_ENTRIES
     )
       invalid();
     const snapshot = createPlayerCatalogSnapshot(raw.entries.map(checkEntry));
