@@ -22,6 +22,10 @@ export function updateReport({ catalog, records, smokes }) {
   const record = new Map(records.map((row) => [row.core, row]));
   const smoke = new Map(smokes.map((row) => [row.core, row]));
   const pinned = new Set();
+  // A core the server builds itself is offered already, though it has no upstream pair.
+  const offered = new Set(
+    catalog.map((entry) => entry.id.replace(/^org\.libretro\./, '').replaceAll('-', '_')),
+  );
   const changed = [];
   for (const entry of catalog) {
     const web = entry.upstream?.manifest.player?.web;
@@ -34,7 +38,10 @@ export function updateReport({ catalog, records, smokes }) {
     changed.push({ core, name: entry.name, starts: started(smoke.get(core)) });
   }
   const added = records
-    .filter((row) => !pinned.has(row.core) && row.artifacts?.js && row.artifacts?.wasm)
+    .filter(
+      (row) =>
+        !pinned.has(row.core) && !offered.has(row.core) && row.artifacts?.js && row.artifacts?.wasm,
+    )
     .map((row) => ({
       core: row.core,
       name: row.info?.fields?.display_name ?? row.core,

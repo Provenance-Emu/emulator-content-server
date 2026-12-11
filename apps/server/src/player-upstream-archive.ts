@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { DomainError } from '@ecs/domain';
 import { readRegular } from './player-assets.js';
 import type { TrustedPlayer } from './player-catalog.js';
-import { archive20261115 } from './player-catalog-2026-11-15.js';
+import { archive20261211 } from './player-catalog-2026-12-11.js';
 import {
   catalogJson,
   createPlayerCatalogSnapshot,
@@ -40,7 +40,7 @@ export interface UpstreamArchiveSource {
 // These official dated bytes were matched against the existing catalog resource pins.
 // Extraction is shipped as 7z-wasm 1.2.0, with its License.txt retained by pnpm deploy.
 export const upstreamArchiveSources: readonly UpstreamArchiveSource[] = [
-  { ...archive20261115, entries: upstreamPlayerCatalog.filter((entry) => entry.available) },
+  { ...archive20261211, entries: upstreamPlayerCatalog.filter((entry) => entry.available) },
   {
     url: 'https://buildbot.libretro.com/nightly/emscripten/2026-10-31_RetroArch.7z',
     sizeBytes: 774877505,

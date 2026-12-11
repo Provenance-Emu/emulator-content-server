@@ -1,6 +1,6 @@
 import type { PluginManifest } from '@ecs/plugins';
 import type { TrustedPlayer } from './player-catalog.js';
-import { pairs20261115 } from './player-catalog-2026-11-15.js';
+import { pairs20261211 } from './player-catalog-2026-12-11.js';
 
 // Embedded input revisions retain partial evidence while complete build mappings remain unverified.
 const upstreamBuildEvidence = {
@@ -137,13 +137,13 @@ function entry(pin: CorePin, current: boolean): TrustedPlayer {
 }
 export const historicalUpstreamPlayerCatalog = CORE_PINS.map((pin) => entry(pin, false));
 export const upstreamPlayerCatalog = CORE_PINS.map((pin) => {
-  const pair = pairs20261115[pin.module as keyof typeof pairs20261115];
+  const pair = pairs20261211[pin.module as keyof typeof pairs20261211];
   if (!pair) throw new Error(`Missing pinned upstream core: ${pin.module}`);
   const [loader, wasm] = pair;
   return entry(
     {
       ...pin,
-      buildVersion: 'web.libretro.com 2026-11-15',
+      buildVersion: 'web.libretro.com 2026-12-11',
       loaderBytes: loader[0],
       loaderSha256: loader[1],
       wasmBytes: wasm[0],

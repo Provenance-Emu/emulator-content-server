@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { parseManifest } from '@ecs/plugins';
 import { playerCatalog } from '../src/player-catalog.js';
-import { pairs20261115 } from '../src/player-catalog-2026-11-15.js';
+import { pairs20261211 } from '../src/player-catalog-2026-12-11.js';
 import { upstreamCorePins } from '../src/player-catalog-upstream-data.js';
 
 test('PCSX ReARMed defaults to one matched official pair while retaining existing media/runtime limits', () => {
@@ -21,7 +21,7 @@ test('PCSX ReARMed defaults to one matched official pair while retaining existin
   assert.equal(web.saveCompletion, 'none');
   assert.equal(web.maxContentBytes, 512 * 1024 * 1024);
   assert.deepEqual(web.contentExtensions, ['exe', 'chd', 'pbp', 'iso']);
-  assert.equal(web.buildVersion, 'web.libretro.com 2026-11-15');
+  assert.equal(web.buildVersion, 'web.libretro.com 2026-12-11');
   assert.deepEqual(
     entry.upstream.resources.map((resource) => resource.url),
     [
@@ -29,7 +29,7 @@ test('PCSX ReARMed defaults to one matched official pair while retaining existin
       'https://web.libretro.com/pcsx_rearmed_libretro.wasm',
     ],
   );
-  const [loader, wasm] = pairs20261115['pcsx_rearmed_libretro.wasm'];
+  const [loader, wasm] = pairs20261211['pcsx_rearmed_libretro.wasm'];
   assert.equal(web.loader.sha256, loader[1]);
   assert.equal(web.wasm.sha256, wasm[1]);
   assert.match(entry.provenance?.sourceInfo ?? '', /43c6483ae90d5c5a9a6073465ec0902515a6ef8a/);
@@ -250,7 +250,7 @@ test('catalog refresh retains byte caps, immutable metadata provenance and expli
     const entry = playerCatalog.find((entry) => entry.id === pin.id);
     assert.equal(
       entry?.upstream?.manifest.player?.web?.buildVersion,
-      'web.libretro.com 2026-11-15',
+      'web.libretro.com 2026-12-11',
     );
     assert.match(entry?.description ?? '', /Experimental.*startup verified.*unverified/);
     assert.equal(entry?.upstream?.manifest.player?.web?.saveCompletion, 'none');

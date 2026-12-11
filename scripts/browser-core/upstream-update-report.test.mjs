@@ -64,3 +64,15 @@ test('says so when nothing changed', () => {
   });
   assert.match(reportMarkdown(report, '2026-12-08'), /Nothing has changed upstream\./);
 });
+
+test('a core the server builds itself is not reported as missing', () => {
+  const report = updateReport({
+    catalog: [entry('gambatte', 'Gambatte'), { id: 'org.libretro.fceumm', name: 'FCEUmm' }],
+    records: [record('gambatte'), record('fceumm', a, a, 'FCEUmm'), record('gong', a, a, 'Gong')],
+    smokes: [],
+  });
+  assert.deepEqual(
+    report.added.map((item) => item.core),
+    ['gong'],
+  );
+});
