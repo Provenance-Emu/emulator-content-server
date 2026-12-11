@@ -139,3 +139,43 @@ test('a system file the owner added wins over one the newer version brings', asy
     [['generated.bin', sha256(own)]],
   );
 });
+
+test('two updates at once replace the emulator once and refuse the other', async (t) => {
+  const older = generated(1),
+    listed = generated(2);
+  const f = await fixture(t, listed);
+  await f.manager.install(older.bytes);
+  await f.manager.systemFile(id, 'generated.bin', Buffer.from([1, 2, 3]));
+
+  const results = await Promise.allSettled([f.manager.update(id), f.manager.update(id)]);
+
+  assert.deepEqual(results.map((result) => result.status).sort(), ['fulfilled', 'rejected']);
+  const refused = results.find((result) => result.status === 'rejected');
+  assert.ok(refused?.reason instanceof DomainError && refused.reason.status === 409);
+  const after = installation(f.manager);
+  assert.equal(after.updateAvailable, false);
+  assert.equal(after.profile.wasm.sha256, listed.entry.upstream?.manifest.player?.web?.wasm.sha256);
+  assert.deepEqual(
+    after.profile.assets.map((asset) => asset.name),
+    ['generated.bin'],
+  );
+});
+
+test('a download that is not the listed version is refused and nothing is replaced', async (t) => {
+  const older = generated(1),
+    listed = generated(2);
+  const f = await fixture(t, listed);
+  await f.manager.install(older.bytes);
+  const cache = (f.manager as unknown as { packageCache: { download: () => Promise<Buffer> } })
+    .packageCache;
+  t.mock.method(cache, 'download', async () => generated(3).bytes);
+
+  await assert.rejects(
+    f.manager.update(id),
+    (error) => error instanceof DomainError && error.status === 409,
+  );
+
+  const after = installation(f.manager);
+  assert.equal(after.profile.wasm.sha256, older.entry.upstream?.manifest.player?.web?.wasm.sha256);
+  assert.equal(after.updateAvailable, true);
+});

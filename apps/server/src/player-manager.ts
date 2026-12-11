@@ -433,19 +433,23 @@ export class PlayerManager {
   async update(id: string) {
     const current = () => {
       if (!this.all.has(id)) throw new DomainError('not-found', 404, 'Emulator is not installed');
-      if (!this.updateFor(id))
-        throw new DomainError('conflict', 409, 'This emulator is already up to date');
+      if (!this.managed.has(id))
+        throw new DomainError(
+          'forbidden',
+          403,
+          'Operator installations are read-only; the server operator updates this emulator',
+        );
+      const entry = this.updateFor(id);
+      if (!entry) throw new DomainError('conflict', 409, 'This emulator is already up to date');
+      return entry;
     };
     await this.serial(async () => current());
     return this.prepared(async () => {
       const bytes = await this.packageCache.download(this.catalogSnapshot, id);
-      return await this.serial(async () => {
-        current();
-        return this.replaceBytes(id, bytes);
-      });
+      return await this.serial(async () => this.replaceBytes(id, bytes, current()));
     });
   }
-  private async replaceBytes(id: string, bytes: Uint8Array) {
+  private async replaceBytes(id: string, bytes: Uint8Array, listed: TrustedPlayer) {
     const installed = this.all.get(id);
     if (!installed) throw new DomainError('not-found', 404, 'Emulator is not installed');
     const unusable = () =>
@@ -462,6 +466,14 @@ export class PlayerManager {
     }
     const web = parsed.manifest.player?.web;
     if (parsed.manifest.id !== id || !web) throw unusable();
+    // What was downloaded must be the pair the list pins now, not one it pinned earlier.
+    const pinned = listed.upstream?.manifest.player?.web;
+    if (web.loader.sha256 !== pinned?.loader.sha256 || web.wasm.sha256 !== pinned.wasm.sha256)
+      throw new DomainError(
+        'conflict',
+        409,
+        'The list of emulators changed while this one was downloading; the installed one was kept. Try the update again',
+      );
     const source = join(this.root, id),
       stage = join(this.context.dataDir, `player-staging-${randomUUID()}`),
       next = join(stage, id),

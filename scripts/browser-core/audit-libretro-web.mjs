@@ -40,9 +40,21 @@ const selectorCores = parseCoreList(selector.bytes.toString('utf8'));
 const cores = options.cores ? [...new Set(options.cores.split(','))] : selectorCores;
 if (!cores.length || cores.some((core) => !/^[A-Za-z0-9_]{1,80}$/.test(core)))
   throw new Error('Invalid core selection');
+// GitHub refuses most unsigned requests from shared CI addresses. The token goes to
+// api.github.com only, never to libretro.
+const github = process.env.GITHUB_TOKEN;
 const revisionResponse = await boundedDownload(
   'https://api.github.com/repos/libretro/libretro-super/commits/master',
   1024 * 1024,
+  (url, init) =>
+    fetch(url, {
+      ...init,
+      headers: {
+        accept: 'application/vnd.github+json',
+        'user-agent': 'emulation-server-core-audit',
+        ...(github ? { authorization: `Bearer ${github}` } : {}),
+      },
+    }),
 );
 const infoRevision = JSON.parse(revisionResponse.bytes).sha;
 if (!/^[a-f0-9]{40}$/.test(infoRevision)) throw new Error('Missing immutable core-info revision');

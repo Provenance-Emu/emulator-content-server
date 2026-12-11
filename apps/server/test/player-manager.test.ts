@@ -216,6 +216,45 @@ test('operator profiles can be disabled but not deleted and serialized duplicate
   assert.deepEqual(results.map((r) => r.statusCode).sort(), [200, 409]);
   assert.equal((await f.server.app.inject({ url, headers: f.headers })).json().items.length, 2);
 });
+test('only the owner may ask for an update, and an operator emulator is never replaced', async (t) => {
+  const f = await fixture(t, true),
+    url = '/api/v1/player/management/org.example.player/update';
+  const before = (await f.server.app.inject({ url: '/play/plugins/org.example.player/core.wasm' }))
+    .rawPayload;
+  assert.equal((await f.server.app.inject({ method: 'POST', url })).statusCode, 403);
+  const created = await f.server.app.inject({
+    method: 'POST',
+    url: '/api/v1/users',
+    headers: f.headers,
+    payload: { username: 'guest', password: 'generated-guest-password' },
+  });
+  assert.equal(created.statusCode, 201, created.body);
+  const session = await f.server.app.inject({
+    method: 'POST',
+    url: '/api/v1/auth/login',
+    payload: { username: 'guest', password: 'generated-guest-password', deviceName: 'test' },
+  });
+  assert.equal(session.statusCode, 200, session.body);
+  const guest = await f.server.app.inject({
+    method: 'POST',
+    url,
+    headers: { authorization: `Bearer ${session.json().token}` },
+  });
+  assert.equal(guest.statusCode, 403);
+  const owner = await f.server.app.inject({ method: 'POST', url, headers: f.headers });
+  assert.equal(owner.statusCode, 403);
+  assert.match(owner.json().detail, /read-only/);
+  const missing = await f.server.app.inject({
+    method: 'POST',
+    url: '/api/v1/player/management/org.example.absent/update',
+    headers: f.headers,
+  });
+  assert.equal(missing.statusCode, 404);
+  assert.deepEqual(
+    (await f.server.app.inject({ url: '/play/plugins/org.example.player/core.wasm' })).rawPayload,
+    before,
+  );
+});
 test('managed registry symlinks are refused at startup', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'ecs-player-manager-link-'));
   t.after(() => rm(dir, { recursive: true, force: true }));

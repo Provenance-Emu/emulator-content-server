@@ -39,6 +39,8 @@ jobs:
       - run: pnpm --filter @ecs/web exec playwright install --with-deps chromium
       - name: Download and start every libretro web core
         # Headless and muted. A core that fails to start is reported, not fatal.
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           node scripts/browser-core/audit-libretro-web.mjs --output="$RUNNER_TEMP/core-audit" ||
             echo "::warning::The audit ended with failures; reporting what it recorded."
