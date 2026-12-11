@@ -2,9 +2,24 @@ import { createHash } from 'node:crypto';
 import { DomainError } from '@ecs/domain';
 import { PLAYER_PACKAGE_LIMIT, parseManifest, parsePlayerPackage } from '@ecs/plugins';
 import type { TrustedPlayer } from './player-catalog.js';
+import { upstreamMirror } from './player-catalog-mirror.js';
 import { catalogJson } from './player-catalog-snapshot.js';
 
 const hash = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+
+/** The pinned bytes are no longer at an address: published files moved on or were deleted. */
+export class PinnedCopyGone extends DomainError {}
+
+/** Shown when every source for a pinned emulator has lost the pinned bytes. */
+export function pinnedCopyGone() {
+  return new DomainError(
+    'unavailable',
+    503,
+    "This emulator can't be downloaded right now. The copy this version of the server was checked against is no longer published. Updating the server usually fixes this. Emulators you already installed keep working.",
+  );
+}
+
+const UNREACHABLE = "Couldn't reach the emulator download. Check the connection and try again.";
 
 /** Shared by network redirects and operator-selected catalog validation. */
 function assertDownloadUrl(url: string, source: 'package' | 'upstream') {
@@ -49,17 +64,46 @@ export function validateCatalogPlayerDescriptor(entry: TrustedPlayer): void {
     throw new Error('Unavailable player has no download source');
 }
 
+/** Our own published copy of exact pinned upstream files, selected by content hash only. */
+export interface UpstreamMirror {
+  base: string;
+  sha256: ReadonlySet<string>;
+}
+
+function mirrorUrl(mirror: UpstreamMirror, file: string) {
+  if (
+    !/^https:\/\/github\.com\/Provenance-Emu\/emulator-content-server\/releases\/download\/browser-core-mirror-[0-9.]+$/.test(
+      mirror.base,
+    ) ||
+    !/^[A-Za-z0-9_]+\.(?:js|wasm)$/.test(file)
+  )
+    throw new Error('Untrusted emulator mirror');
+  return `${mirror.base}/${file}`;
+}
+
 /** Download only server-curated, byte-pinned software. Never accepts a client URL. */
-export async function downloadCatalogPlayer(entry: TrustedPlayer): Promise<Buffer> {
+export async function downloadCatalogPlayer(
+  entry: TrustedPlayer,
+  mirror: UpstreamMirror = upstreamMirror,
+): Promise<Buffer> {
   if (!entry.available)
     throw new DomainError('not-found', 404, 'This emulator is not available to install yet');
   if (entry.upstream) {
     const { resources } = checkedUpstream(entry);
     const files: Buffer[] = [];
     for (const resource of resources) {
-      const bytes = await downloadPlayer(resource.url, resource.sizeBytes, 'upstream');
-      if (hash(bytes) !== resource.sha256)
-        throw new DomainError('invalid-request', 400, 'Emulator download checksum mismatch');
+      // The upstream address serves a newer build within a day, so the mirror goes first.
+      let bytes: Buffer | null = null;
+      if (mirror.sha256.has(resource.sha256)) {
+        const url = mirrorUrl(mirror, resource.file);
+        const mirrored = await downloadPlayer(url, resource.sizeBytes, 'package').catch(() => null);
+        if (mirrored && hash(mirrored) === resource.sha256) bytes = mirrored;
+      }
+      if (!bytes) {
+        bytes = await downloadPlayer(resource.url, resource.sizeBytes, 'upstream');
+        if (hash(bytes) !== resource.sha256)
+          throw new PinnedCopyGone('invalid-request', 400, 'Emulator download checksum mismatch');
+      }
       files.push(bytes);
     }
     return buildUpstreamPlayerPackage(entry, files);
@@ -184,11 +228,9 @@ async function downloadPlayer(
         continue;
       }
       if (!response.ok || !response.body)
-        throw new DomainError(
-          'invalid-request',
-          400,
-          `Emulator download is unavailable (HTTP ${response.status})`,
-        );
+        throw new (
+          response.status === 404 || response.status === 410 ? PinnedCopyGone : DomainError
+        )('invalid-request', 400, `Emulator download is unavailable (HTTP ${response.status})`);
       const chunks: Buffer[] = [];
       let total = 0;
       const reader = response.body.getReader();
@@ -199,7 +241,7 @@ async function downloadPlayer(
           total += value.byteLength;
           if (total > size) {
             await reader.cancel();
-            throw new DomainError(
+            throw new PinnedCopyGone(
               'invalid-request',
               400,
               'The upstream emulator download changed and does not match its pinned size. Its replacement was not installed.',
@@ -211,27 +253,17 @@ async function downloadPlayer(
         reader.releaseLock();
       }
       if (total !== size)
-        throw new DomainError(
+        throw new PinnedCopyGone(
           'invalid-request',
           400,
-          'The upstream emulator download was incomplete or changed its pinned size. Refresh emulators and retry.',
+          'The upstream emulator download was incomplete or changed its pinned size.',
         );
       return Buffer.concat(chunks, total);
     }
     throw new Error('Too many redirects');
   } catch (error) {
     if (error instanceof DomainError) throw error;
-    if (controller.signal.aborted)
-      throw new DomainError(
-        'invalid-request',
-        400,
-        'The emulator download timed out. Refresh emulators and retry.',
-      );
-    throw new DomainError(
-      'invalid-request',
-      400,
-      'Emulator download failed; retry later or install a verified package file',
-    );
+    throw new DomainError('invalid-request', 400, UNREACHABLE);
   } finally {
     clearTimeout(timer);
   }

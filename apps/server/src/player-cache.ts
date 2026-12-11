@@ -11,7 +11,12 @@ import {
   type PlayerCatalogSnapshot,
   playerCatalogEntryId,
 } from './player-catalog-snapshot.js';
-import { downloadCatalogPlayer, verifyCatalogPlayerPackage } from './player-download.js';
+import {
+  downloadCatalogPlayer,
+  PinnedCopyGone,
+  pinnedCopyGone,
+  verifyCatalogPlayerPackage,
+} from './player-download.js';
 import {
   PlayerUpstreamArchive,
   type UpstreamArchiveSource,
@@ -88,8 +93,13 @@ export class PlayerPackageCache {
     try {
       bytes = await downloadCatalogPlayer(entry);
     } catch (error) {
-      const recovered = await this.archives.recover(entry, snapshot);
-      if (!recovered) throw error;
+      // Only a pair whose every address has lost the pinned bytes is reported as gone.
+      const gone = !!entry.upstream && error instanceof PinnedCopyGone;
+      const recovered = await this.archives.recover(entry, snapshot).catch((failure) => {
+        if (!gone) throw error;
+        throw failure instanceof PinnedCopyGone ? pinnedCopyGone() : failure;
+      });
+      if (!recovered) throw gone ? pinnedCopyGone() : error;
       bytes = recovered;
     }
     if (ready) await this.retain(snapshot, file, bytes);

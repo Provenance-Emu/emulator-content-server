@@ -12,6 +12,7 @@ import type { SevenZipModuleFactory } from '7z-wasm';
 
 const SevenZip = createRequire(import.meta.url)('7z-wasm') as SevenZipModuleFactory;
 
+import { DomainError } from '@ecs/domain';
 import { parsePlayerPackage } from '@ecs/plugins';
 import { PlayerPackageCache } from '../src/player-cache.js';
 import { createPlayerCatalogSnapshot } from '../src/player-catalog-snapshot.js';
@@ -369,6 +370,75 @@ test('obsolete managed raw groups are pruned while older package files stay inta
     false,
   );
   assert.equal(await readFile(join(f.cacheDirectory, 'older-package'), 'utf8'), 'preserve');
+});
+
+test('a retired archive is never downloaded, but bytes a server already holds still repair an install', async (t) => {
+  const f = await archiveFixture(t);
+  t.mock.method(
+    globalThis,
+    'fetch',
+    async (url: string) => new Response(url.endsWith('.7z') ? f.bytes : Buffer.from('changed')),
+  );
+  assert.ok(await f.cache.download(f.snapshot, f.first.entry.id));
+  // The archive leaves the upstream server. The package cache is lost; the extracted group stays.
+  await rm(f.cacheDirectory, { recursive: true, force: true });
+  const retired = { ...f.source, retired: true as const };
+  const requests: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    requests.push(url);
+    return new Response(null, { status: 404 });
+  });
+  const held = new PlayerPackageCache(f.cacheDirectory, undefined, [retired]);
+  assert.ok(await held.download(f.snapshot, f.second.entry.id));
+  assert.equal(
+    requests.some((url) => url.endsWith('.7z')),
+    false,
+  );
+
+  const empty = await mkdtemp(join(tmpdir(), 'ecs-upstream-retired-'));
+  t.after(() => rm(empty, { recursive: true, force: true }));
+  const fresh = new PlayerPackageCache(join(empty, 'cache'), undefined, [retired]);
+  await assert.rejects(fresh.download(f.snapshot, f.first.entry.id), /no longer published/);
+  assert.equal(
+    requests.some((url) => url.endsWith('.7z')),
+    false,
+  );
+});
+
+test('an owner is told plainly when the pinned copy is gone, and differently when the network is down', async (t) => {
+  const f = await archiveFixture(t);
+  t.mock.method(globalThis, 'fetch', async (url: string) =>
+    url.endsWith('.7z') ? new Response(null, { status: 404 }) : new Response(Buffer.from('newer')),
+  );
+  await assert.rejects(
+    f.cache.download(f.snapshot, f.first.entry.id),
+    (error: unknown) =>
+      error instanceof DomainError &&
+      error.status === 503 &&
+      /can't be downloaded right now.*no longer published.*Updating the server/.test(
+        error.message,
+      ) &&
+      !/retry|Refresh/i.test(error.message),
+  );
+  t.mock.method(globalThis, 'fetch', async () => {
+    throw new Error('offline');
+  });
+  await assert.rejects(
+    f.cache.download(f.snapshot, f.first.entry.id),
+    (error: unknown) =>
+      error instanceof DomainError &&
+      /Check the connection/.test(error.message) &&
+      !/no longer published/.test(error.message),
+  );
+});
+
+test('the built-in list downloads only the current archive and keeps older ones for local repair', () => {
+  const current = upstreamArchiveSources.filter((source) => !source.retired);
+  assert.deepEqual(
+    current.map((source) => source.url),
+    ['https://buildbot.libretro.com/nightly/emscripten/2026-12-11_RetroArch.7z'],
+  );
+  assert.equal(upstreamArchiveSources.filter((source) => source.retired).length, 2);
 });
 
 test('every built-in recovery resource matches its independently captured official archive receipt', async () => {

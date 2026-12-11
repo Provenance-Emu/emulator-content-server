@@ -27,7 +27,11 @@ import {
   historicalUpstreamPlayerCatalog,
   upstreamPlayerCatalog,
 } from './player-catalog-upstream.js';
-import { buildUpstreamPlayerPackage, validateCatalogPlayerDescriptor } from './player-download.js';
+import {
+  buildUpstreamPlayerPackage,
+  PinnedCopyGone,
+  validateCatalogPlayerDescriptor,
+} from './player-download.js';
 import type { ArchiveExtraction } from './player-upstream-archive-worker.js';
 
 export interface UpstreamArchiveSource {
@@ -35,16 +39,24 @@ export interface UpstreamArchiveSource {
   sizeBytes: number;
   sha256: string;
   entries: readonly TrustedPlayer[];
+  /**
+   * Upstream has deleted this archive. It is never requested again, but a server that already
+   * extracted it keeps those files and can still repair an install from them.
+   */
+  retired?: true;
 }
 
 // These official dated bytes were matched against the existing catalog resource pins.
 // Extraction is shipped as 7z-wasm 1.2.0, with its License.txt retained by pnpm deploy.
+// Libretro keeps a dated archive for about eight days. Mark the previous one retired when the
+// pins move on; do not remove it, or servers holding its files would delete them.
 export const upstreamArchiveSources: readonly UpstreamArchiveSource[] = [
   { ...archive20261211, entries: upstreamPlayerCatalog.filter((entry) => entry.available) },
   {
     url: 'https://buildbot.libretro.com/nightly/emscripten/2026-10-31_RetroArch.7z',
     sizeBytes: 774877505,
     sha256: '44ad5820a2b947f1a6f90e17d4decd29e332a748bbcfaa6383be8e8704c633ba',
+    retired: true,
     entries: historicalUpstreamPlayerCatalog.filter(
       (entry) =>
         entry.available &&
@@ -55,6 +67,7 @@ export const upstreamArchiveSources: readonly UpstreamArchiveSource[] = [
     url: 'https://buildbot.libretro.com/nightly/emscripten/2026-11-04_RetroArch.7z',
     sizeBytes: 775282631,
     sha256: 'e22ea52b816e647682c9f488d7288871c2e4bd164a92dd43235b78aee0e7ae2d',
+    retired: true,
     entries: historicalUpstreamPlayerCatalog.filter(
       (entry) => entry.available && entry.id === 'org.libretro.pcsx-rearmed',
     ),
@@ -135,10 +148,10 @@ async function downloadArchive(source: UpstreamArchiveSource, path: string) {
       fetch(source.url, { redirect: 'error', signal: controller.signal }),
       deadline,
     ]);
+    if (response.status === 404 || response.status === 410)
+      throw new PinnedCopyGone('unavailable', 503, 'The pinned emulator archive was removed');
     if (!response.ok || !response.body)
-      throw archiveError(
-        'The reviewed emulator archive is unavailable. Refresh emulators and retry.',
-      );
+      throw archiveError('The emulator archive could not be downloaded. Try again later.');
     const length = response.headers.get('content-length');
     if (length !== null && Number(length) !== source.sizeBytes)
       throw archiveError('The reviewed emulator archive size has changed');
@@ -321,6 +334,8 @@ export class PlayerUpstreamArchive {
     );
     if (!source) return null;
     let bytes = await this.cached(entry, source);
+    // Nothing to fetch: the caller reports the download failure it already has.
+    if (!bytes && source.retired) return null;
     if (!bytes) {
       const key = `${this.root}:${source.sha256}`;
       let pending = inFlight.get(key);
@@ -344,6 +359,11 @@ export class PlayerUpstreamArchive {
 
   private async prune(source: UpstreamArchiveSource, required: number) {
     const current = new Set(this.sources.map((source) => source.sha256));
+    // Files of a retired archive cannot be fetched again, so they neither count against the
+    // budget for the current one nor get deleted to make room.
+    const retired = new Set(
+      this.sources.filter((source) => source.retired).map((source) => source.sha256),
+    );
     let used = 0;
     const groups = await readdir(this.root, { withFileTypes: true });
     for (const group of groups) {
@@ -353,6 +373,7 @@ export class PlayerUpstreamArchive {
         await rm(path, { recursive: true, force: true });
         continue;
       }
+      if (retired.has(group.name)) continue;
       if (!group.isDirectory()) throw archiveError('The managed emulator recovery cache is unsafe');
       const files = await readdir(join(path, 'retroarch'));
       if (files.length > MAX_ARCHIVE_MEMBERS)

@@ -150,3 +150,60 @@ for (const mode of [
     else assert.equal(fetched, 1);
   });
 }
+
+const mirrorBase =
+  'https://github.com/Provenance-Emu/emulator-content-server/releases/download/browser-core-mirror-2026.12.11.1';
+const mirror = { base: mirrorBase, sha256: new Set(files.map(hash)) };
+
+test('a mirrored pair installs from the mirror when the upstream files have moved on', async (t) => {
+  const seen: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    seen.push(url);
+    if (url.startsWith('https://web.libretro.com/')) return new Response(Buffer.from('newer'));
+    if (url === `${mirrorBase}/loader.js`)
+      return new Response(null, {
+        status: 302,
+        headers: { location: 'https://release-assets.githubusercontent.com/generated/loader' },
+      });
+    if (url === 'https://release-assets.githubusercontent.com/generated/loader')
+      return new Response(loader);
+    return new Response(wasm);
+  });
+  const parsed = parsePlayerPackage(await downloadCatalogPlayer(entry(), mirror));
+  assert.deepEqual(parsed.files.get('loader.js'), loader);
+  assert.deepEqual(parsed.files.get('core.wasm'), wasm);
+  assert.ok(seen.every((url) => !url.startsWith('https://web.libretro.com/')));
+});
+
+test('a missing or changed mirror file falls back to the pinned upstream address', async (t) => {
+  const seen: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    seen.push(url);
+    if (url === `${mirrorBase}/loader.js`) return new Response(null, { status: 404 });
+    if (url === `${mirrorBase}/core.wasm`) return new Response(Buffer.from('replaced'));
+    return new Response(url.endsWith('.wasm') ? wasm : loader);
+  });
+  const parsed = parsePlayerPackage(await downloadCatalogPlayer(entry(), mirror));
+  assert.deepEqual(parsed.files.get('core.wasm'), wasm);
+  assert.equal(seen.filter((url) => url.startsWith('https://web.libretro.com/')).length, 2);
+});
+
+test('only the exact mirrored bytes are requested from the mirror', async (t) => {
+  const seen: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    seen.push(url);
+    return new Response(url.endsWith('.wasm') ? wasm : loader);
+  });
+  await downloadCatalogPlayer(entry(), { base: mirrorBase, sha256: new Set([hash(wasm)]) });
+  assert.deepEqual(seen, [
+    'https://web.libretro.com/generated_libretro.js',
+    `${mirrorBase}/core.wasm`,
+  ]);
+  await assert.rejects(
+    downloadCatalogPlayer(entry(), {
+      base: 'https://github.com/example/other/releases/download/v1',
+      sha256: new Set(files.map(hash)),
+    }),
+    /Untrusted emulator mirror/,
+  );
+});
