@@ -2,10 +2,10 @@ import type { UpstreamCorePin } from './player-catalog-upstream-data.js';
 
 /**
  * Cores first offered from the 2026-12-11 nightly. They are not part of the earlier
- * reviewed set, so they carry no build evidence from it. Each pair is the dated
- * archive's bytes and passed start-up in the production sandbox without a game.
+ * reviewed set, so they carry no build evidence from it. The sizes and hashes here are the
+ * ones each core was first offered with; player-catalog-pins.ts holds the current ones.
  */
-export const addedCorePins20261211: readonly UpstreamCorePin[] = [
+export const addedCorePins: readonly UpstreamCorePin[] = [
   {
     id: 'org.libretro.ardens',
     name: 'Ardens (Arduboy)',

@@ -1,0 +1,149 @@
+name: Refresh browser cores
+
+# Run by hand when there is a reason to take newer libretro builds. It pins every offered core
+# to one dated nightly archive, publishes our mirror of the builds we may republish (with their
+# source), and proposes the change as a pull request that touches one file:
+# apps/server/src/player-catalog-pins.ts. Nothing reaches a server until that is merged and
+# released. With the mirror in place there is no eight-day clock, so this is not scheduled.
+#
+# Needs the repository setting "Allow GitHub Actions to create and approve pull requests".
+on:
+  workflow_dispatch:
+    inputs:
+      date:
+        description: Archive date, YYYY-MM-DD. Leave empty for the newest libretro still publishes.
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: core-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      PINS: apps/server/src/player-catalog-pins.ts
+    steps:
+      - uses: actions/checkout@v4
+      - name: Choose working folders outside the checkout
+        run: |
+          echo "AUDIT=$RUNNER_TEMP/core-refresh" >> "$GITHUB_ENV"
+          echo "MIRROR=$RUNNER_TEMP/core-mirror" >> "$GITHUB_ENV"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.30.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm --filter @ecs/web exec playwright install --with-deps chromium
+      - name: Take every offered core from the dated archive and start it
+        # Headless and muted.
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          DATE: ${{ inputs.date }}
+        run: |
+          node scripts/browser-core/audit-libretro-archive.mjs --output="$AUDIT" ${DATE:+--date="$DATE"}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: core-refresh-audit
+          path: |
+            ${{ runner.temp }}/core-refresh/*.json
+          retention-days: 30
+      - name: Pin the cores to that archive
+        id: pins
+        run: |
+          node scripts/browser-core/refresh-upstream-pins.mjs "$AUDIT"
+          date=$(node -p "require('$AUDIT/archive.json').date")
+          echo "date=$date" >> "$GITHUB_OUTPUT"
+          if git diff --quiet -- "$PINS"; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "The cores are already pinned to the $date archive." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Collect the builds we may republish, with their source
+        if: steps.pins.outputs.changed == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          pnpm build
+          node scripts/browser-core/mirror-upstream-pins.mjs "$AUDIT/pairs" "$MIRROR" --sources
+          cat "$MIRROR/NOTES.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish the mirror release
+        if: steps.pins.outputs.changed == 'true'
+        id: mirror
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DATE: ${{ steps.pins.outputs.date }}
+        run: |
+          if [[ "$(node -p "require('$MIRROR/mirrored-sha256.json').length")" == 0 ]]; then
+            echo "No core passed the republishing rules; nothing is mirrored." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          prefix="browser-core-mirror-${DATE//-/.}."
+          taken=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 200 --json tagName \
+            --jq "[.[] | select(.tagName | startswith(\"$prefix\"))] | length")
+          tag="$prefix$((taken + 1))"
+          # A draft first, so the release is never public with files missing.
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --draft --prerelease --latest=false \
+            --title "Browser core mirror $DATE" --notes-file "$MIRROR/NOTES.md"
+          find "$MIRROR" -maxdepth 1 -type f -print0 |
+            xargs -0 -n 20 gh release upload "$tag" --repo "$GITHUB_REPOSITORY"
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Record the mirror and install every mirrored core from it
+        if: steps.mirror.outputs.tag != ''
+        env:
+          TAG: ${{ steps.mirror.outputs.tag }}
+        run: |
+          node scripts/browser-core/refresh-upstream-pins.mjs --mirror "$TAG" "$MIRROR"
+          pnpm build
+          node scripts/browser-core/verify-mirror.mjs
+      - name: Check the whole tree with the new pins
+        if: steps.pins.outputs.changed == 'true'
+        run: pnpm verify
+      - name: Propose the refresh
+        if: steps.pins.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DATE: ${{ steps.pins.outputs.date }}
+          TAG: ${{ steps.mirror.outputs.tag }}
+        run: |
+          branch="core-refresh/$DATE-$GITHUB_RUN_ID"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git add "$PINS"
+          git commit -m "Pin the libretro cores to the $DATE nightly archive"
+          git push origin "$branch"
+          {
+            echo "Pins every offered libretro core to the $DATE nightly archive. Each one started in the production sandbox without a game; that says nothing about game compatibility or saves."
+            echo
+            if [[ -n "$TAG" ]]; then
+              echo "Mirror release: [$TAG]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG). Every mirrored core was installed from it through the server's download code, with no request to libretro."
+            else
+              echo "No mirror release: no core passed the republishing rules."
+            fi
+            echo
+            echo "\`pnpm verify\` passed with these pins in [the run that opened this]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID). Checks do not start on a pull request opened by a workflow, so run CI by hand if you want it again."
+            echo
+            echo "After this is merged and released, installed servers show **Update** next to each emulator."
+            echo
+            sed -n '/^## Not included/,$p' "$MIRROR/NOTES.md"
+          } > "$RUNNER_TEMP/pull-request.md"
+          gh pr create --repo "$GITHUB_REPOSITORY" --base "$GITHUB_REF_NAME" --head "$branch" \
+            --title "Pin the libretro cores to the $DATE nightly archive" \
+            --body-file "$RUNNER_TEMP/pull-request.md"

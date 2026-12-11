@@ -4,8 +4,8 @@ import test from 'node:test';
 import { parseManifest } from '@ecs/plugins';
 import { PROVENANCE_SYSTEMS } from '@ecs/protocol';
 import { playerCatalog } from '../src/player-catalog.js';
-import { pairs20261211 } from '../src/player-catalog-2026-12-11.js';
-import { addedCorePins20261211 } from '../src/player-catalog-added-2026-12-11.js';
+import { addedCorePins } from '../src/player-catalog-added.js';
+import { pinnedArchive, pinnedPairs } from '../src/player-catalog-pins.js';
 import { upstreamCorePins } from '../src/player-catalog-upstream-data.js';
 
 test('PCSX ReARMed defaults to one matched official pair while retaining existing media/runtime limits', () => {
@@ -23,7 +23,7 @@ test('PCSX ReARMed defaults to one matched official pair while retaining existin
   assert.equal(web.saveCompletion, 'none');
   assert.equal(web.maxContentBytes, 512 * 1024 * 1024);
   assert.deepEqual(web.contentExtensions, ['exe', 'chd', 'pbp', 'iso']);
-  assert.equal(web.buildVersion, 'web.libretro.com 2026-12-11');
+  assert.equal(web.buildVersion, `web.libretro.com ${pinnedArchive.date}`);
   assert.deepEqual(
     entry.upstream.resources.map((resource) => resource.url),
     [
@@ -31,7 +31,8 @@ test('PCSX ReARMed defaults to one matched official pair while retaining existin
       'https://web.libretro.com/pcsx_rearmed_libretro.wasm',
     ],
   );
-  const [loader, wasm] = pairs20261211['pcsx_rearmed_libretro.wasm'];
+  const [loader, wasm] = pinnedPairs['pcsx_rearmed_libretro.wasm'] ?? [];
+  assert.ok(loader && wasm);
   assert.equal(web.loader.sha256, loader[1]);
   assert.equal(web.wasm.sha256, wasm[1]);
   assert.match(entry.provenance?.sourceInfo ?? '', /43c6483ae90d5c5a9a6073465ec0902515a6ef8a/);
@@ -240,7 +241,7 @@ test('requested Provenance systems have a player or an explicit installation blo
 
 test('catalog refresh retains byte caps, immutable metadata provenance and explicit startup-only limits', () => {
   assert.equal(new Set(upstreamCorePins.map((pin) => pin.id)).size, upstreamCorePins.length);
-  for (const pin of [...upstreamCorePins, ...addedCorePins20261211]) {
+  for (const pin of [...upstreamCorePins, ...addedCorePins]) {
     assert.ok(pin.loaderBytes <= 8 * 1024 * 1024);
     assert.ok(pin.wasmBytes <= 64 * 1024 * 1024);
     assert.match(
@@ -252,7 +253,7 @@ test('catalog refresh retains byte caps, immutable metadata provenance and expli
     const entry = playerCatalog.find((entry) => entry.id === pin.id);
     assert.equal(
       entry?.upstream?.manifest.player?.web?.buildVersion,
-      'web.libretro.com 2026-12-11',
+      `web.libretro.com ${pinnedArchive.date}`,
     );
     assert.match(entry?.description ?? '', /Experimental.*startup verified.*unverified/);
     assert.equal(entry?.upstream?.manifest.player?.web?.saveCompletion, 'none');
@@ -315,8 +316,8 @@ test('source-built ProSystem installs use the pinned notice-bearing buildbot rel
 
 test('cores added from the 2026-12-11 nightly each play a known system and say what they need', () => {
   const known = new Set(PROVENANCE_SYSTEMS.map((system) => system.identifier));
-  assert.equal(addedCorePins20261211.length, 29);
-  for (const pin of addedCorePins20261211) {
+  assert.equal(addedCorePins.length, 29);
+  for (const pin of addedCorePins) {
     const entry = playerCatalog.find((candidate) => candidate.id === pin.id);
     assert.ok(entry?.available, pin.id);
     assert.ok(pin.systems.length === 1 && known.has(pin.systems[0] ?? ''), pin.id);

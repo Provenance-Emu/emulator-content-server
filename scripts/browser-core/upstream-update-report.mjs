@@ -2,8 +2,8 @@
 /**
  * Compares a fresh libretro audit (audit-libretro-web.mjs) with the emulator list the
  * server ships: which pinned cores have newer files upstream, and which upstream cores
- * the list does not offer yet. It changes nothing. Pins are still refreshed and
- * reviewed by hand with refresh-upstream-pins.mjs.
+ * the list does not offer yet. It changes nothing. The "Refresh browser cores" workflow
+ * takes newer builds in; a core the list does not offer yet is added by hand.
  */
 import { appendFile, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -79,7 +79,7 @@ export function reportMarkdown(report, date) {
   lines.push(
     'The start-up check loads each core in the production sandbox without a game. It says nothing about game compatibility or saves.',
     '',
-    'To take these in, refresh the pins with `scripts/browser-core/refresh-upstream-pins.mjs` from the attached audit, review, and merge. Installed servers then show **Update** next to each emulator in Settings.',
+    'To take newer builds in, run the **Refresh browser cores** workflow and merge the pull request it opens. Installed servers then show **Update** next to each emulator in Settings. A core the server does not offer yet is added to the emulator list by hand first.',
   );
   return `${lines.join('\n')}\n`;
 }

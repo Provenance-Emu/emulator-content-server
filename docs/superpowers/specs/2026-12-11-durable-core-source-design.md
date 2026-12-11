@@ -321,5 +321,35 @@ Published 2026-12-11 as the pre-release
 cores were then downloaded through the server's install code with no local
 cache: each verified against its pins, and no request went to libretro.
 
-The next step is the second half of option 3: one generated pin file, and the
-workflow that publishes a mirror release and opens the pull request.
+## Refresh step: where it stands (2026-12-11)
+
+Built and run against the 2026-12-11 archive; the workflow itself has not run on
+GitHub.
+
+- One generated file, `apps/server/src/player-catalog-pins.ts`, holds the
+  archive, the 79 pairs, and the mirror list. The two dated pin files and the
+  separate mirror list are gone; tests read the date from the pin file.
+- `scripts/browser-core/audit-libretro-archive.mjs` downloads a dated archive,
+  extracts every offered core with the 7-Zip build the server ships, and starts
+  each in the production sandbox.
+- `scripts/browser-core/refresh-upstream-pins.mjs` writes the pin file from
+  that audit, and records a published mirror release in it. It stops when a
+  core did not start, moved between licence groups, is stated as "version 2
+  only" against the source review, or changed its required files. It leaves the
+  file alone when the archive is the one already pinned.
+- `scripts/browser-core/verify-mirror.mjs` installs every mirrored core through
+  the server's download code and fails on any request to libretro.
+- `.github/workflows/core-refresh.yml`, run by hand: audit, pin, collect the
+  mirror with source, publish it as a draft and then make it public, verify,
+  run `pnpm verify`, and open a pull request for the one file. Checks do not
+  start on a pull request a workflow opens, which is why it runs `pnpm verify`
+  itself. It needs the repository setting that lets Actions create pull
+  requests.
+- Run locally against 2026-12-11: same archive hash, 79 of 79 started, the
+  refresh reported no change, and the 37 mirrored cores installed from the
+  release.
+- After a refresh the previous dated archive is no longer listed, so a server
+  clears the files it extracted from it. No offered core matches them any more.
+- libretro's core information now uses SPDX licence names (for example
+  `GPL-2.0-only` for gambatte, matching the source review). The catalog still
+  shows the earlier names.

@@ -15,6 +15,7 @@ const SevenZip = createRequire(import.meta.url)('7z-wasm') as SevenZipModuleFact
 import { DomainError } from '@ecs/domain';
 import { parsePlayerPackage } from '@ecs/plugins';
 import { PlayerPackageCache } from '../src/player-cache.js';
+import { pinnedArchive } from '../src/player-catalog-pins.js';
 import { createPlayerCatalogSnapshot } from '../src/player-catalog-snapshot.js';
 import {
   MAX_ARCHIVE_MEMBERS,
@@ -436,7 +437,7 @@ test('the built-in list downloads only the current archive and keeps older ones 
   const current = upstreamArchiveSources.filter((source) => !source.retired);
   assert.deepEqual(
     current.map((source) => source.url),
-    ['https://buildbot.libretro.com/nightly/emscripten/2026-12-11_RetroArch.7z'],
+    [pinnedArchive.url],
   );
   assert.equal(upstreamArchiveSources.filter((source) => source.retired).length, 2);
 });
@@ -464,13 +465,14 @@ test('every built-in recovery resource matches its independently captured offici
     assert.ok(members.length <= MAX_ARCHIVE_MEMBERS, source.url);
     assert.equal(new Set(members.map((member) => member.file)).size, members.length);
     assert.ok(members.reduce((total, member) => total + member.sizeBytes, 0) <= 680 * 1024 * 1024);
-    if (source.url.includes('2026-12-11')) {
+    if (source.url === pinnedArchive.url) {
       assert.equal(source.entries.length, 76);
       assert.ok(source.entries.some((entry) => entry.id === 'org.libretro.prboom'));
       assert.ok(
         source.entries.every(
           (entry) =>
-            entry.upstream?.manifest.player?.web?.buildVersion === 'web.libretro.com 2026-12-11',
+            entry.upstream?.manifest.player?.web?.buildVersion ===
+            `web.libretro.com ${pinnedArchive.date}`,
         ),
       );
       continue;

@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { DomainError } from '@ecs/domain';
 import { readRegular } from './player-assets.js';
 import type { TrustedPlayer } from './player-catalog.js';
-import { archive20261211 } from './player-catalog-2026-12-11.js';
+import { pinnedArchive } from './player-catalog-pins.js';
 import {
   catalogJson,
   createPlayerCatalogSnapshot,
@@ -48,10 +48,16 @@ export interface UpstreamArchiveSource {
 
 // These official dated bytes were matched against the existing catalog resource pins.
 // Extraction is shipped as 7z-wasm 1.2.0, with its License.txt retained by pnpm deploy.
-// Libretro keeps a dated archive for about eight days. Mark the previous one retired when the
-// pins move on; do not remove it, or servers holding its files would delete them.
+// Libretro keeps a dated archive for about eight days. The first source follows the pins: after a
+// refresh no offered core matches the previous archive's files, so that archive is dropped here
+// and its extracted files are cleared. The retired ones still serve the earlier reviewed set.
 export const upstreamArchiveSources: readonly UpstreamArchiveSource[] = [
-  { ...archive20261211, entries: upstreamPlayerCatalog.filter((entry) => entry.available) },
+  {
+    url: pinnedArchive.url,
+    sizeBytes: pinnedArchive.sizeBytes,
+    sha256: pinnedArchive.sha256,
+    entries: upstreamPlayerCatalog.filter((entry) => entry.available),
+  },
   {
     url: 'https://buildbot.libretro.com/nightly/emscripten/2026-10-31_RetroArch.7z',
     sizeBytes: 774877505,
@@ -74,7 +80,7 @@ export const upstreamArchiveSources: readonly UpstreamArchiveSource[] = [
   },
 ];
 
-/** One loader and one program per core; the 2026-12-11 archive supplies 76 cores. */
+/** One loader and one program per core; the current archive supplies 76 cores. */
 export const MAX_ARCHIVE_MEMBERS = 256;
 const MAX_ARCHIVE_BYTES = 800 * 1024 * 1024;
 const MAX_EXTRACTED_BYTES = 680 * 1024 * 1024;

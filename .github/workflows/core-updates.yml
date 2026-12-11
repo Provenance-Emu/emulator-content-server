@@ -2,8 +2,7 @@ name: Browser core update check
 
 # Looks at libretro's web builds once a week: which pinned cores have newer files
 # and which cores the server does not offer yet. It reports in one issue and
-# changes nothing. Pins are refreshed and reviewed by hand, then installed
-# servers show Update next to each emulator.
+# changes nothing. The "Refresh browser cores" workflow takes newer builds in.
 on:
   schedule:
     - cron: '41 7 * * 1'

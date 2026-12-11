@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { DomainError } from '@ecs/domain';
 import { PLAYER_PACKAGE_LIMIT, parseManifest, parsePlayerPackage } from '@ecs/plugins';
 import type { TrustedPlayer } from './player-catalog.js';
-import { upstreamMirror } from './player-catalog-mirror.js';
+import { pinnedMirror } from './player-catalog-pins.js';
 import { catalogJson } from './player-catalog-snapshot.js';
 
 const hash = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
@@ -72,6 +72,11 @@ export interface UpstreamMirror {
   base: string;
   sha256: ReadonlySet<string>;
 }
+
+const upstreamMirror: UpstreamMirror = {
+  base: pinnedMirror.base,
+  sha256: new Set(pinnedMirror.sha256),
+};
 
 function mirrorUrl(mirror: UpstreamMirror, file: string) {
   if (
