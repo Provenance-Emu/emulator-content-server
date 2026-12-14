@@ -107,9 +107,9 @@ test('an explicitly selected player flag without its required path fails clearly
     const result = spawnSync(
       process.execPath,
       [cli, 'serve', '--data', dir, '--ui', 'none', '--port', '18973', '--player-dir'],
-      { env, timeout: 5000, encoding: 'utf8' },
+      { env, timeout: 30_000, encoding: 'utf8' },
     );
-    assert.equal(result.status, 1);
+    assert.equal(result.status, 1, result.error?.message ?? result.stderr);
     assert.match(result.stderr, /player.*(path|directory)/i);
   } finally {
     await rm(dir, { recursive: true, force: true });

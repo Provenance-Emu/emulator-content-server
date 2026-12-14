@@ -31,10 +31,11 @@ test('serve accepts CHD flag/environment configuration and flag wins over enviro
               mode === 'environment' || mode === 'precedence' ? join(root, 'missing') : '',
           },
           encoding: 'utf8',
-          timeout: 5000,
+          // A cold start on a busy CI runner has taken more than five seconds.
+          timeout: 30_000,
         },
       );
-      assert.equal(result.status, 1, mode);
+      assert.equal(result.status, 1, `${mode}: ${result.error?.message ?? result.stderr}`);
       assert.match(
         result.stderr,
         mode === 'precedence' || mode === 'missing-argument'
