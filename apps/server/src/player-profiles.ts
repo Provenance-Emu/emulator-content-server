@@ -9,15 +9,47 @@ import { keepForever } from './content.js';
 import type { ServerContext } from './context.js';
 import { requireActor } from './http.js';
 import { type PlayerAssets, readRegular } from './player-assets.js';
-import { MAX_PLAYER_PROFILES, MAX_PLAYER_SNAPSHOT_BYTES } from './player-limits.js';
+import { MAX_PLAYER_INSTALLED_BYTES, MAX_PLAYER_PROFILES } from './player-limits.js';
 
+const MiB = 1024 * 1024;
+export type PlayerFile = 'loader' | 'wasm' | { asset: string };
+/**
+ * An installed emulator: its description, and a way to read one of its files. The files stay
+ * on disk. Each read is checked against the digest recorded when the emulator was loaded, so
+ * a file that changed since then is refused instead of served.
+ */
 export interface PlayerProfileAssets {
   descriptor: WebPlayerDescriptor;
-  loader: Buffer;
-  wasm: Buffer;
-  assets: ReadonlyMap<string, Buffer>;
+  read(file: PlayerFile): Promise<Buffer>;
 }
-const MiB = 1024 * 1024;
+/** Bytes of an installed emulator, from its description, without touching its files. */
+export function playerProfileBytes(descriptor: WebPlayerDescriptor) {
+  return (
+    descriptor.loader.sizeBytes +
+    descriptor.wasm.sizeBytes +
+    descriptor.assets.reduce((total, asset) => total + asset.sizeBytes, 0)
+  );
+}
+function filesChanged() {
+  return new DomainError(
+    'unavailable',
+    503,
+    "This emulator's files changed or went missing on the server. Try again in a moment. If it keeps happening, remove the emulator and install it again.",
+  );
+}
+/** Digest of a file as large as a core, without holding up other requests while it is computed. */
+async function digest(bytes: Buffer) {
+  const hash = createHash('sha256');
+  for (let offset = 0; offset < bytes.length; offset += 4 * MiB) {
+    hash.update(bytes.subarray(offset, offset + 4 * MiB));
+    if (offset + 4 * MiB < bytes.length) await new Promise<void>((next) => setImmediate(next));
+  }
+  return hash.digest('hex');
+}
+function missingFile() {
+  return new DomainError('not-found', 404, 'Browser player asset is not available');
+}
+const fileKey = (file: PlayerFile) => (typeof file === 'string' ? file : `asset:${file.asset}`);
 
 /** The selected registry itself cannot redirect through a symlink. */
 async function directoryWithoutSymlinks(path: string) {
@@ -37,8 +69,12 @@ export async function loadPlayerProfiles(
     const d = legacy.descriptor;
     const base = `/play/plugins/${d.id}`;
     items.set(d.id, {
-      ...legacy,
-      assets: new Map(),
+      // The single operator core is a startup snapshot and stays one.
+      read: async (file) => {
+        if (file === 'loader') return legacy.loader;
+        if (file === 'wasm') return legacy.wasm;
+        throw missingFile();
+      },
       descriptor: {
         profileVersion: 1,
         id: d.id,
@@ -82,36 +118,62 @@ export async function loadPlayerProfiles(
         )
           throw new Error();
         const base = `/play/plugins/${manifest.id}`;
-        const read = async (spec: { file: string; sha256: string }, cap: number, url: string) => {
+        const onDisk = new Map<string, { file: string; sha256: string; sizeBytes: number }>();
+        // Each file is read once here to check it, then let go; only its digest and size stay.
+        const check = async (
+          key: PlayerFile,
+          spec: { file: string; sha256: string },
+          cap: number,
+          url: string,
+          wasmHeader = false,
+        ) => {
           const bytes = await readRegular(
             root,
             spec.file,
-            Math.min(cap, MAX_PLAYER_SNAPSHOT_BYTES - totalBytes),
+            Math.min(cap, MAX_PLAYER_INSTALLED_BYTES - totalBytes),
           );
           const sha256 = createHash('sha256').update(bytes).digest('hex');
           if (sha256 !== spec.sha256) throw new Error();
+          if (
+            wasmHeader &&
+            !bytes.subarray(0, 8).equals(Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]))
+          )
+            throw new Error();
           totalBytes += bytes.length;
-          if (totalBytes > MAX_PLAYER_SNAPSHOT_BYTES) throw new Error();
-          return { bytes, resource: { url, sha256, sizeBytes: bytes.length } };
+          if (totalBytes > MAX_PLAYER_INSTALLED_BYTES) throw new Error();
+          onDisk.set(fileKey(key), { file: spec.file, sha256, sizeBytes: bytes.length });
+          return { url, sha256, sizeBytes: bytes.length };
         };
-        const loader = await read(web.loader, 8 * MiB, `${base}/loader.js`);
-        const wasm = await read(web.wasm, 64 * MiB, `${base}/core.wasm`);
-        if (!wasm.bytes.subarray(0, 8).equals(Buffer.from([0, 97, 115, 109, 1, 0, 0, 0])))
-          throw new Error();
-        const assets = new Map<string, Buffer>();
+        const loader = await check('loader', web.loader, 8 * MiB, `${base}/loader.js`);
+        const wasm = await check('wasm', web.wasm, 64 * MiB, `${base}/core.wasm`, true);
         const assetResources = [];
         let assetBytes = 0;
         for (const spec of web.assets) {
-          const asset = await read(spec, 32 * MiB - assetBytes, `${base}/assets/${spec.name}`);
-          assetBytes += asset.bytes.length;
+          const asset = await check(
+            { asset: spec.name },
+            spec,
+            32 * MiB - assetBytes,
+            `${base}/assets/${spec.name}`,
+          );
+          assetBytes += asset.sizeBytes;
           if (assetBytes > 32 * MiB) throw new Error();
-          assets.set(spec.name, asset.bytes);
-          assetResources.push({ name: spec.name, ...asset.resource });
+          assetResources.push({ name: spec.name, ...asset });
         }
         items.set(manifest.id, {
-          loader: loader.bytes,
-          wasm: wasm.bytes,
-          assets,
+          read: async (file) => {
+            const expected = onDisk.get(fileKey(file));
+            if (!expected) throw missingFile();
+            let bytes: Buffer;
+            try {
+              bytes = await readRegular(root, expected.file, expected.sizeBytes);
+            } catch {
+              // Never expose filesystem errors or private operator paths.
+              throw filesChanged();
+            }
+            if (bytes.length !== expected.sizeBytes || (await digest(bytes)) !== expected.sha256)
+              throw filesChanged();
+            return bytes;
+          },
           descriptor: {
             profileVersion: 1,
             id: manifest.id,
@@ -127,8 +189,8 @@ export async function loadPlayerProfiles(
             contentExtensions: web.contentExtensions,
             maxContentBytes: web.maxContentBytes,
             buildVersion: web.buildVersion,
-            loader: loader.resource,
-            wasm: wasm.resource,
+            loader,
+            wasm,
             assets: assetResources,
           },
         });
@@ -198,7 +260,8 @@ export function registerPlayerProfiles(app: FastifyInstance, context: ServerCont
     app.get<{ Params: { id: string } }>(`/play/plugins/:id/${file}`, async (request, reply) => {
       requireRead(request);
       const p = profile(request.params.id);
-      return send(request, reply, p[key], p.descriptor[key], mime);
+      reply.header('cache-control', 'private, no-store');
+      return send(request, reply, await p.read(key), p.descriptor[key], mime);
     });
   }
   app.get<{ Params: { id: string; name: string } }>(
@@ -206,10 +269,10 @@ export function registerPlayerProfiles(app: FastifyInstance, context: ServerCont
     async (request, reply) => {
       requireRead(request);
       const p = profile(request.params.id);
-      const bytes = p.assets.get(request.params.name);
       const resource = p.descriptor.assets.find((a) => a.name === request.params.name);
-      if (!bytes || !resource)
-        throw new DomainError('not-found', 404, 'Browser player asset is not available');
+      if (!resource) throw missingFile();
+      reply.header('cache-control', 'private, no-store');
+      const bytes = await p.read({ asset: resource.name });
       return send(request, reply, bytes, resource, 'application/octet-stream');
     },
   );

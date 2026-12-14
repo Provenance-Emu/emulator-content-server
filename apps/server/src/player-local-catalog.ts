@@ -5,7 +5,7 @@ import { DomainError } from '@ecs/domain';
 import { PLAYER_PACKAGE_LIMIT, parsePlayerPackage } from '@ecs/plugins';
 import type { PlayerCatalogEntry } from '@ecs/protocol';
 import { readRegular } from './player-assets.js';
-import { MAX_PLAYER_PROFILES, MAX_PLAYER_SNAPSHOT_BYTES } from './player-limits.js';
+import { MAX_PLAYER_INSTALLED_BYTES, MAX_PLAYER_PROFILES } from './player-limits.js';
 
 interface LocalPackage {
   entry: PlayerCatalogEntry;
@@ -22,7 +22,7 @@ export class LocalPlayerCatalog {
     try {
       if (!(await lstat(root)).isDirectory()) return;
       let examined = 0;
-      let budget = MAX_PLAYER_SNAPSHOT_BYTES;
+      let budget = MAX_PLAYER_INSTALLED_BYTES;
       for await (const file of await opendir(root)) {
         if (++examined > 4096 || this.packages.size >= MAX_PLAYER_PROFILES || budget < 1) break;
         if (!file.isFile() || !/^[a-z0-9][a-z0-9._-]{0,119}\.ecsplayer$/.test(file.name)) continue;

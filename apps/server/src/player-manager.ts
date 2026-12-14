@@ -14,9 +14,13 @@ import {
   createPlayerCatalogSnapshot,
   type PlayerCatalogSnapshot,
 } from './player-catalog-snapshot.js';
-import { MAX_PLAYER_PROFILES, MAX_PLAYER_SNAPSHOT_BYTES } from './player-limits.js';
+import { MAX_PLAYER_INSTALLED_BYTES, MAX_PLAYER_PROFILES } from './player-limits.js';
 import { LocalPlayerCatalog } from './player-local-catalog.js';
-import { loadPlayerProfiles, type PlayerProfileAssets } from './player-profiles.js';
+import {
+  loadPlayerProfiles,
+  type PlayerProfileAssets,
+  playerProfileBytes,
+} from './player-profiles.js';
 
 interface Settings {
   disabled: string[];
@@ -83,10 +87,8 @@ export class PlayerManager {
       all.set(id, profile);
     }
     let bytes = 0;
-    for (const p of all.values())
-      bytes +=
-        p.loader.length + p.wasm.length + [...p.assets.values()].reduce((n, b) => n + b.length, 0);
-    if (all.size > MAX_PLAYER_PROFILES || bytes > MAX_PLAYER_SNAPSHOT_BYTES)
+    for (const p of all.values()) bytes += playerProfileBytes(p.descriptor);
+    if (all.size > MAX_PLAYER_PROFILES || bytes > MAX_PLAYER_INSTALLED_BYTES)
       throw new DomainError('conflict', 409, 'Emulator installation limit reached');
     return { all, managed: new Set(managed.items.keys()) };
   }
@@ -96,7 +98,8 @@ export class PlayerManager {
         .filter(([id]) => !this.settings.disabled.includes(id))
         .map(([id, p]) => [
           id,
-          id === 'org.libretro.parallel-dc' && !p.assets.has('awbios.zip')
+          id === 'org.libretro.parallel-dc' &&
+          !p.descriptor.assets.some((asset) => asset.name === 'awbios.zip')
             ? {
                 ...p,
                 descriptor: {
@@ -348,21 +351,17 @@ export class PlayerManager {
       const web = manifest.player?.web;
       if (!web) throw new DomainError('invalid-request', 400, 'Browser emulator manifest required');
       const files = new Map<string, Buffer>([
-        [web.loader.file, current.loader],
-        [web.wasm.file, current.wasm],
+        [web.loader.file, await current.read('loader')],
+        [web.wasm.file, await current.read('wasm')],
       ]);
       for (const spec of web.assets)
-        if (!replacing(spec.name)) {
-          const value = current.assets.get(spec.name);
-          if (!value) throw new Error('Missing player resource');
-          files.set(spec.file, value);
-        }
+        if (!replacing(spec.name)) files.set(spec.file, await current.read({ asset: spec.name }));
       web.assets = web.assets.filter((a) => !replacing(a.name));
       if (
         web.assets.length >= 16 ||
-        [...current.assets]
-          .filter(([n]) => !replacing(n))
-          .reduce((total, [, b]) => total + b.length, bytes.length) >
+        current.descriptor.assets
+          .filter((asset) => !replacing(asset.name))
+          .reduce((total, asset) => total + asset.sizeBytes, bytes.length) >
           32 * 1024 * 1024
       )
         throw new DomainError('conflict', 409, 'Emulator system-file limit reached');
@@ -486,8 +485,7 @@ export class PlayerManager {
     // name that the newer version brings.
     for (const spec of previous.player?.web?.assets ?? []) {
       if (!/^system-[0-9a-f-]{36}\.bin$/.test(spec.file)) continue;
-      const value = installed.assets.get(spec.name);
-      if (!value) throw new Error('Missing player resource');
+      const value = await installed.read({ asset: spec.name });
       for (const bundled of web.assets)
         if (bundled.name.toLowerCase() === spec.name.toLowerCase()) files.delete(bundled.file);
       web.assets = web.assets.filter(

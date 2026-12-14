@@ -58,9 +58,9 @@ async function fixture(t: TestContext) {
   };
   return { dir, registry, install };
 }
-test('multiple player profiles serve only snapshotted declared resources with read permission', async (t) => {
+test('multiple player profiles serve only verified declared resources with read permission', async (t) => {
   const f = await fixture(t);
-  const plugin = await f.install('a');
+  await f.install('a');
   await f.install('b', manifest('org.example.second'));
   const server = await openServer({ dataDir: join(f.dir, 'data'), playerPluginsDir: f.registry });
   t.after(() => server.close());
@@ -81,8 +81,6 @@ test('multiple player profiles serve only snapshotted declared resources with re
   assert.equal(catalog.json().items.length, 2);
   assert.equal(catalog.json().defaultProfileId, 'org.example.player');
   assert.equal(catalog.body.includes(f.dir), false);
-  await rm(join(plugin, 'core.wasm'));
-  await writeFile(join(plugin, 'loader.js'), 'changed');
   const paths = [
     '/api/v1/player/profiles',
     '/api/v1/player/profiles/org.example.player',
@@ -258,4 +256,51 @@ test('a registry can contain every emulator the server offers', async (t) => {
   assert.ok(offered > 64 && offered <= MAX_PLAYER_PROFILES);
   for (let i = 0; i < offered; i++) await f.install(`core${i}`, manifest(`org.example.core${i}`));
   assert.equal((await loadPlayerProfiles(f.registry)).items.size, offered);
+});
+
+test('installed emulator files stay on disk and are checked again each time they are read', async (t) => {
+  const f = await fixture(t);
+  const plugin = await f.install('a');
+  const profile = (await loadPlayerProfiles(f.registry)).items.get('org.example.player');
+  assert.ok(profile);
+  // Nothing but the description is kept; the files are read when a browser asks for them.
+  assert.deepEqual(Object.keys(profile).sort(), ['descriptor', 'read']);
+  assert.equal((await profile.read('loader')).toString(), loader);
+  assert.deepEqual(await profile.read('wasm'), wasm);
+  assert.deepEqual(await profile.read({ asset: 'support.data' }), support);
+  await assert.rejects(profile.read({ asset: 'plugin.json' }));
+  // Same size, different bytes: only the digest can tell.
+  await writeFile(join(plugin, 'core.wasm'), Buffer.from([0, 97, 115, 109, 1, 0, 0, 9]));
+  await writeFile(join(plugin, 'loader.js'), 'changed');
+  await rm(join(plugin, 'support.data'));
+  for (const file of ['loader', 'wasm', { asset: 'support.data' }] as const)
+    await assert.rejects(
+      profile.read(file),
+      (e: Error) => /changed or went missing/.test(e.message) && !e.message.includes(f.dir),
+    );
+});
+
+test('an emulator file that changed on disk is refused, never served', async (t) => {
+  const f = await fixture(t);
+  const plugin = await f.install('a');
+  const server = await openServer({ dataDir: join(f.dir, 'data'), playerPluginsDir: f.registry });
+  t.after(() => server.close());
+  const token = issueToken();
+  server.catalog.saveBootstrapHash(token.hash);
+  const bootstrapped = await server.app.inject({
+    method: 'POST',
+    url: '/api/v1/auth/bootstrap',
+    payload: { token: token.token, username: 'owner', password: 'fixture-password' },
+  });
+  assert.equal(bootstrapped.statusCode, 201);
+  const url = '/play/plugins/org.example.player/loader.js';
+  assert.equal((await server.app.inject({ url })).body, loader);
+  await writeFile(join(plugin, 'loader.js'), 'changed');
+  const refused = await server.app.inject({ url });
+  assert.equal(refused.statusCode, 503);
+  assert.equal(refused.body.includes('changed'), true);
+  assert.equal(refused.body.includes(f.dir), false);
+  assert.equal(refused.headers['cache-control'], 'private, no-store');
+  await writeFile(join(plugin, 'loader.js'), loader);
+  assert.equal((await server.app.inject({ url })).body, loader);
 });

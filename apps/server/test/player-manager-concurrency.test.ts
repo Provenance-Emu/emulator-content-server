@@ -117,7 +117,10 @@ for (const fail of [false, true]) {
     else assert.equal(error, null);
     assert.equal(f.context.playerProfiles.has(existing.entry.id), false);
     assert.equal(f.context.playerProfiles.has(downloading.entry.id), !fail);
-    assert.deepEqual(f.context.playerProfiles.get(uploaded.entry.id)?.loader, uploaded.loader);
+    assert.deepEqual(
+      await f.context.playerProfiles.get(uploaded.entry.id)?.read('loader'),
+      uploaded.loader,
+    );
     assert.equal(f.context.defaultPlayerProfileId, uploaded.entry.id);
     if (fail) {
       f.network.mock.restore();
@@ -128,7 +131,10 @@ for (const fail of [false, true]) {
           new Response(url.endsWith('.wasm') ? downloading.wasm : downloading.loader),
       );
       await f.manager.installCatalog(downloading.entry.id);
-      assert.deepEqual(f.context.playerProfiles.get(downloading.entry.id)?.wasm, downloading.wasm);
+      assert.deepEqual(
+        await f.context.playerProfiles.get(downloading.entry.id)?.read('wasm'),
+        downloading.wasm,
+      );
       assert.equal(f.context.defaultPlayerProfileId, uploaded.entry.id);
     }
   });
@@ -160,9 +166,9 @@ test('activation rechecks conflicts and preserves a same-ID upload, firmware and
   assert.equal(item.enabled, false);
   await f.manager.configure(uploaded.entry.id, { enabled: true });
   const profile = f.context.playerProfiles.get(uploaded.entry.id);
-  assert.deepEqual(profile?.loader, uploaded.loader);
-  assert.deepEqual(profile?.wasm, uploaded.wasm);
-  assert.deepEqual(profile?.assets.get('generated.bin'), Buffer.from([3, 4]));
+  assert.deepEqual(await profile?.read('loader'), uploaded.loader);
+  assert.deepEqual(await profile?.read('wasm'), uploaded.wasm);
+  assert.deepEqual(await profile?.read({ asset: 'generated.bin' }), Buffer.from([3, 4]));
 });
 
 test('catalog preflight runs after earlier queued removals and rejects duplicates without fetching', async (t) => {
@@ -183,7 +189,10 @@ test('catalog preflight runs after earlier queued removals and rejects duplicate
   f.release.resolve();
   await removal;
   await reinstall;
-  assert.deepEqual(f.context.playerProfiles.get(downloading.entry.id)?.loader, downloading.loader);
+  assert.deepEqual(
+    await f.context.playerProfiles.get(downloading.entry.id)?.read('loader'),
+    downloading.loader,
+  );
 });
 
 test('concurrent catalog requests activate one complete version and reject the duplicate', async (t) => {
@@ -203,8 +212,14 @@ test('concurrent catalog requests activate one complete version and reject the d
   const rejected = outcomes.find((outcome) => outcome.status === 'rejected');
   assert.ok(rejected?.status === 'rejected');
   assert.ok(rejected.reason instanceof DomainError && rejected.reason.status === 409);
-  assert.deepEqual(f.context.playerProfiles.get(downloading.entry.id)?.loader, downloading.loader);
-  assert.deepEqual(f.context.playerProfiles.get(downloading.entry.id)?.wasm, downloading.wasm);
+  assert.deepEqual(
+    await f.context.playerProfiles.get(downloading.entry.id)?.read('loader'),
+    downloading.loader,
+  );
+  assert.deepEqual(
+    await f.context.playerProfiles.get(downloading.entry.id)?.read('wasm'),
+    downloading.wasm,
+  );
 });
 
 test('three catalog downloads overlap and retain their slots through serialized activation', {
@@ -302,7 +317,10 @@ test('three catalog downloads overlap and retain their slots through serialized 
     assert.equal(f.context.defaultPlayerProfileId, existing.entry.id);
     assert.equal(f.manager.view().items.length, 6);
     for (const player of players)
-      assert.deepEqual(f.context.playerProfiles.get(player.entry.id)?.wasm, player.wasm);
+      assert.deepEqual(
+        await f.context.playerProfiles.get(player.entry.id)?.read('wasm'),
+        player.wasm,
+      );
     const offline = t.mock.method(globalThis, 'fetch', async () => {
       throw new Error('Generated offline server');
     });

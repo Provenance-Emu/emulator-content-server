@@ -18,7 +18,9 @@ to a scanned folder in the same library and launch a standalone Doom IWAD.
 
 **Installed** shows supported systems, formats, build and system files. Enable or disable an emulator, choose the default, or remove a managed installation. Changes apply to new launches. Already running sessions retain their loaded bytes. Removing an emulator does not remove games, saves, source folders or original package files. Operator-configured directories remain read-only; their profiles can be disabled or selected as default.
 
-Managed resources live under the existing server data directory's `players` folder. No `--player-plugins` configuration is needed for UI installs. Explicit external player directories remain supported. Preferences are persisted atomically in `player-settings.json`. A bounded package is completely validated in staging before publication; failures leave the prior active registry intact. Installs and changes are serialized, with at most 64 profiles and 512 MiB of resource snapshots.
+Managed resources live under the existing server data directory's `players` folder. No `--player-plugins` configuration is needed for UI installs. Explicit external player directories remain supported. Preferences are persisted atomically in `player-settings.json`. A bounded package is completely validated in staging before publication; failures leave the prior active registry intact. Installs and changes are serialized, with at most 256 profiles and 2 GiB of installed files.
+
+Installed emulator files stay on disk. The server checks each file against its recorded SHA-256 at startup and again every time a browser asks for it, and reads one file at a time, so memory use does not grow with the number of emulators installed. A file that changed or went missing after startup is refused with a 503 instead of being served; a request made while that emulator is being updated can get the same answer once, so try again before removing and reinstalling it. The single operator core selected with `--player-dir` is still a startup snapshot held in memory.
 
 ## Systems and limits
 

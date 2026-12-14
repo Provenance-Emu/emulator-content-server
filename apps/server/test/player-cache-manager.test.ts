@@ -80,7 +80,13 @@ test('owner catalog install retains bytes across removal and restart for offline
     (await second.app.inject({ method: 'POST', url: install, headers })).statusCode,
     200,
   );
-  assert.deepEqual(second.context.playerProfiles.get(generated.entry.id)?.loader, generated.loader);
-  assert.deepEqual(second.context.playerProfiles.get(generated.entry.id)?.wasm, generated.wasm);
+  assert.deepEqual(
+    await second.context.playerProfiles.get(generated.entry.id)?.read('loader'),
+    generated.loader,
+  );
+  assert.deepEqual(
+    await second.context.playerProfiles.get(generated.entry.id)?.read('wasm'),
+    generated.wasm,
+  );
   assert.equal((await readdir(join(dataDir, 'player-cache'))).length, 2);
 });

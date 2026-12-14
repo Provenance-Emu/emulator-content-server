@@ -553,3 +553,52 @@ test('owner installs a host-supplied core by catalog ID and replacements fail ve
   );
   assert.equal((await install(rejected.manifest.id, f.headers)).statusCode, 409);
 });
+
+test('a system file is not added, and nothing is lost, when an installed file has changed on disk', async (t) => {
+  const f = await fixture(t),
+    id = 'org.example.firmware',
+    installed = bundle(id);
+  const install = await f.server.app.inject({
+    method: 'POST',
+    url: '/api/v1/player/management/install',
+    headers: { ...f.headers, 'content-type': 'application/vnd.ecs.player-package' },
+    payload: installed.bytes,
+  });
+  assert.equal(install.statusCode, 200, install.body);
+  const put = (name: string, payload: Buffer) =>
+    f.server.app.inject({
+      method: 'PUT',
+      url: `/api/v1/player/management/${id}/system/${name}`,
+      headers: { ...f.headers, 'content-type': 'application/vnd.ecs.player-system-file' },
+      payload,
+    });
+  assert.equal((await put('bios.bin', Buffer.from([1, 2]))).statusCode, 200);
+  const core = join(f.dataDir, 'players', id, 'core.wasm');
+  const changed = Buffer.from(installed.wasm);
+  changed[changed.length - 1] = (changed.at(-1) ?? 0) ^ 1;
+  await writeFile(core, changed);
+  const refused = await put('second.bin', Buffer.from([3]));
+  assert.equal(refused.statusCode, 503, refused.body);
+  assert.equal(refused.body.includes(f.dataDir), false);
+  // The emulator and the system file the owner added earlier are exactly as they were.
+  await writeFile(core, installed.wasm);
+  const asset = await f.server.app.inject({
+    url: `/play/plugins/${id}/assets/bios.bin`,
+    headers: f.headers,
+  });
+  assert.deepEqual(asset.rawPayload, Buffer.from([1, 2]));
+  assert.deepEqual(
+    (await f.server.app.inject({ url: `/play/plugins/${id}/core.wasm`, headers: f.headers }))
+      .rawPayload,
+    installed.wasm,
+  );
+  assert.equal(
+    (
+      await f.server.app.inject({
+        url: `/play/plugins/${id}/assets/second.bin`,
+        headers: f.headers,
+      })
+    ).statusCode,
+    404,
+  );
+});
