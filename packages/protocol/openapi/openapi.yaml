@@ -3293,7 +3293,7 @@ components:
       type: object
       required: [items, defaultProfileId]
       properties:
-        items: { type: array, items: { $ref: '#/components/schemas/WebPlayerDescriptor' }, maxItems: 64 }
+        items: { type: array, items: { $ref: '#/components/schemas/WebPlayerDescriptor' }, maxItems: 256 }
         defaultProfileId: { type: [string, 'null'] }
     Limits:
       type: object

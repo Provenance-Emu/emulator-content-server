@@ -7,6 +7,8 @@ import test, { type TestContext } from 'node:test';
 import { issueToken } from '@ecs/auth';
 import { openServer } from '../src/index.js';
 import type { PlayerAssets } from '../src/player-assets.js';
+import { playerCatalog } from '../src/player-catalog.js';
+import { MAX_PLAYER_PROFILES } from '../src/player-limits.js';
 import { loadPlayerProfiles } from '../src/player-profiles.js';
 
 const loader = 'export default async () => ({ FS: {} });';
@@ -229,7 +231,8 @@ for (const mode of [
     if (mode === 'asset-oversize') await truncate(join(plugin, 'support.data'), 33554433);
     if (mode === 'duplicate') await f.install('b');
     if (mode === 'too-many')
-      for (let i = 0; i < 64; i++) await f.install(`extra${i}`, manifest(`org.example.p${i}`));
+      for (let i = 0; i < MAX_PLAYER_PROFILES; i++)
+        await f.install(`extra${i}`, manifest(`org.example.p${i}`));
     if (mode === 'dir-symlink') await symlink(plugin, join(registry, 'link'));
     if (mode === 'registry-symlink') {
       registry = join(f.dir, 'link');
@@ -249,8 +252,10 @@ for (const mode of [
   });
 }
 
-test('a broad software-core registry can contain 64 profiles', async (t) => {
+test('a registry can contain every emulator the server offers', async (t) => {
   const f = await fixture(t);
-  for (let i = 0; i < 64; i++) await f.install(`core${i}`, manifest(`org.example.core${i}`));
-  assert.equal((await loadPlayerProfiles(f.registry)).items.size, 64);
+  const offered = playerCatalog.length;
+  assert.ok(offered > 64 && offered <= MAX_PLAYER_PROFILES);
+  for (let i = 0; i < offered; i++) await f.install(`core${i}`, manifest(`org.example.core${i}`));
+  assert.equal((await loadPlayerProfiles(f.registry)).items.size, offered);
 });
