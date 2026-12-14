@@ -95,8 +95,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.release_tag }}
+        # Uploaded here, not by the tag's copy of the script, so building a release again
+        # replaces its installers whatever that tag's script does.
         run: |
-          node scripts/publish-desktop.mjs "$RELEASE_TAG"
+          node scripts/publish-desktop.mjs "$RELEASE_TAG" apps/tray/src-tauri/target/release/bundle --stage-only
+          gh release upload "$RELEASE_TAG" dist-release/desktop/* --repo "$GITHUB_REPOSITORY" --clobber
       - if: inputs.release_tag != '' && runner.os == 'macOS' && vars.ECS_UPDATER_PUBKEY != '' && !(github.ref == 'refs/heads/main' && vars.ECS_NIGHTLY_MACOS_SIGNING == 'true')
         name: Publish the unsigned app archive the updater installs
         shell: bash
