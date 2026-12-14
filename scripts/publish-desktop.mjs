@@ -52,5 +52,9 @@ for (const extension of suffixes) {
 const sums = join(output, `SHA256SUMS-desktop-${platform}-${architecture}.txt`);
 await writeFile(sums, `${checksums.join('\n')}\n`);
 if (!process.argv.includes('--stage-only')) {
-  execFileSync('gh', ['release', 'upload', tag, ...assets, sums], { stdio: 'inherit' });
+  // A build run again for the same release replaces its installers, such as a notarized Mac
+  // app taking the place of an unsigned one.
+  execFileSync('gh', ['release', 'upload', tag, ...assets, sums, '--clobber'], {
+    stdio: 'inherit',
+  });
 }

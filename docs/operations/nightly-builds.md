@@ -164,3 +164,20 @@ release after native package smoke tests. Each manifest identifies a build
 and the expected SHA-256 of its archive. The updater selects compatible
 server assets from the project repository, so catalog, core and desktop-only
 releases do not enter the server update feed.
+
+Desktop installers for a tagged release come from a second workflow. Start it
+on `main` and name the tag:
+
+```sh
+gh workflow run tray-native.yml --ref main -f release_tag=v0.2.0
+```
+
+The run checks out and builds the tag. Because it runs on `main`, the
+`nightly-macos-signing` environment gives it the signing secrets, and the Mac
+installer and the app archive the updater installs are Developer ID signed and
+Apple notarized with the same script the nightly uses
+(`scripts/ci-sign-macos-dmg.sh`). The signing scripts are taken from `main`,
+not from the tag. A run started on the tag itself (`--ref v0.2.0`) cannot
+reach those secrets and publishes the Mac installer unsigned, as releases up
+to 0.1.7 alpha.5 were. Running the workflow again for the same tag replaces
+that release's installers and its `desktop-update.json`.

@@ -10,13 +10,17 @@ on:
         default: all
         options: [all, macos-latest, windows-latest, ubuntu-24.04]
       release_tag:
-        description: Existing release to upload installers to (empty runs verification only)
+        description: Existing release to build and upload installers for (empty runs verification only). Run from main so the Mac app is notarized.
         type: string
         default: ''
 
 permissions:
   contents: write
 
+# A release is built from its tag by a run started on main:
+#   gh workflow run tray-native.yml --ref main -f release_tag=v1.2.3
+# The signing secrets are only given to runs on main, so that is the run that can notarize the
+# Mac app. A run started on the tag itself still works, and publishes the Mac app unsigned.
 jobs:
   native:
     strategy:
@@ -26,6 +30,8 @@ jobs:
     runs-on: ${{ matrix.os == 'macos-latest' && 'xcode-27' || matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag || github.ref }}
       - if: inputs.release_tag != ''
         name: Check installer destination
         env:
@@ -69,7 +75,21 @@ jobs:
             Linux) pnpm --filter @ecs/tray tauri build --ci --bundles deb,appimage ;;
             macOS) pnpm --filter @ecs/tray tauri build --ci --bundles app && node scripts/package-macos.mjs ;;
           esac
-      - if: inputs.release_tag != ''
+      # The Mac installer is handed to the signing job when this run can notarize it.
+      - if: runner.os == 'macOS' && inputs.release_tag != '' && github.ref == 'refs/heads/main' && vars.ECS_NIGHTLY_MACOS_SIGNING == 'true'
+        name: Stage the unsigned Mac installer for signing
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: node scripts/publish-desktop.mjs "$RELEASE_TAG" apps/tray/src-tauri/target/release/bundle --stage-only
+      - if: runner.os == 'macOS' && inputs.release_tag != '' && github.ref == 'refs/heads/main' && vars.ECS_NIGHTLY_MACOS_SIGNING == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-desktop-macos-arm64
+          path: dist-release/desktop/*
+          if-no-files-found: error
+          retention-days: 7
+      - if: inputs.release_tag != '' && !(runner.os == 'macOS' && github.ref == 'refs/heads/main' && vars.ECS_NIGHTLY_MACOS_SIGNING == 'true')
         name: Publish desktop installers
         shell: bash
         env:
@@ -77,8 +97,8 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           node scripts/publish-desktop.mjs "$RELEASE_TAG"
-      - if: inputs.release_tag != '' && runner.os == 'macOS' && vars.ECS_UPDATER_PUBKEY != ''
-        name: Publish the app archive the updater installs
+      - if: inputs.release_tag != '' && runner.os == 'macOS' && vars.ECS_UPDATER_PUBKEY != '' && !(github.ref == 'refs/heads/main' && vars.ECS_NIGHTLY_MACOS_SIGNING == 'true')
+        name: Publish the unsigned app archive the updater installs
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -88,11 +108,74 @@ jobs:
             -C apps/tray/src-tauri/target/release/bundle/macos "Emulation Server.app"
           gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/ecs-desktop-macos-arm64.app.tar.gz" --clobber
 
+  sign_macos:
+    name: Sign and notarize the Mac installer
+    needs: native
+    if: >-
+      inputs.release_tag != '' && github.ref == 'refs/heads/main' && vars.ECS_NIGHTLY_MACOS_SIGNING == 'true' &&
+      (inputs.os == 'all' || inputs.os == 'macos-latest')
+    # Signing needs codesign and notarytool, not the newest Xcode; see nightly.yml.
+    runs-on: macos-15
+    timeout-minutes: 40
+    environment: nightly-macos-signing
+    steps:
+      # The signing scripts come from main, never from the tag being released.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned-desktop-macos-arm64
+          path: ${{ runner.temp }}/ecs-unsigned
+      - name: Sign, notarize and verify this run's DMG
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          P12_BASE64: ${{ secrets.ECS_MACOS_SIGNING_P12 }}
+          P12_PASSWORD: ${{ secrets.ECS_MACOS_SIGNING_PASSWORD }}
+          ASC_KEY_P8: ${{ secrets.ECS_MACOS_NOTARY_KEY }}
+          ASC_KEY_ID: ${{ secrets.ECS_MACOS_NOTARY_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ECS_MACOS_NOTARY_ISSUER_ID }}
+          # Optional. Without it the desktop app is built without the iCloud reader.
+          ICLOUD_PROFILE_BASE64: ${{ secrets.ECS_MACOS_ICLOUD_PROFILE }}
+        run: |
+          bash scripts/ci-sign-macos-dmg.sh "$RUNNER_TEMP/ecs-unsigned" "$RUNNER_TEMP/ecs-signed" \
+            "Emulation-Server-${RELEASE_TAG#v}-macos-arm64.dmg"
+      - name: Publish the notarized installer and checksum
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: node scripts/publish-desktop.mjs "$RELEASE_TAG" "$RUNNER_TEMP/ecs-signed" --arch=arm64
+      - name: Publish the notarized app archive the updater installs
+        if: vars.ECS_UPDATER_PUBKEY != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          # The updater replaces the app from an archive; it cannot open a disk image.
+          mount="$RUNNER_TEMP/ecs-update-mount"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" \
+            "dist-release/desktop/Emulation-Server-${RELEASE_TAG#v}-macos-arm64.dmg" >/dev/null
+          COPYFILE_DISABLE=1 tar -czf "$RUNNER_TEMP/ecs-desktop-macos-arm64.app.tar.gz" \
+            -C "$mount" "Emulation Server.app"
+          hdiutil detach "$mount" >/dev/null
+          gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/ecs-desktop-macos-arm64.app.tar.gz" \
+            --repo "$GITHUB_REPOSITORY" --clobber
+
   # Installed apps on the release channel read this manifest to update themselves.
   update_manifest:
     name: Sign the desktop update manifest
-    needs: native
-    if: inputs.release_tag != '' && inputs.os == 'all' && vars.ECS_UPDATER_PUBKEY != ''
+    needs: [native, sign_macos]
+    # Signing is skipped when this run cannot notarize; the manifest is still made then.
+    if: >-
+      always() && needs.native.result == 'success' &&
+      (needs.sign_macos.result == 'success' || needs.sign_macos.result == 'skipped') &&
+      inputs.release_tag != '' && inputs.os == 'all' && vars.ECS_UPDATER_PUBKEY != ''
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
