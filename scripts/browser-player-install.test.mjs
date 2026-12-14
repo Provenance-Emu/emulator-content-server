@@ -45,8 +45,8 @@ test('pinned installation produces an accepted hash-verified plugin snapshot wit
   const catalog = await loadPlayerProfiles(f.registry);
   const player = catalog.items.get('org.libretro.fceumm');
   assert.ok(player);
-  assert.deepEqual(player.loader, f.loader);
-  assert.deepEqual(player.wasm, f.wasm);
+  assert.deepEqual(await player.read('loader'), f.loader);
+  assert.deepEqual(await player.read('wasm'), f.wasm);
   assert.equal(player.descriptor.saveCompletion, 'command-reply-v1');
   await writeFile(join(f.source, 'fceumm_libretro.js'), 'changed source');
   assert.deepEqual(await readFile(join(f.target, 'loader.js')), f.loader);
