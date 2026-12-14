@@ -289,7 +289,11 @@ jobs:
           done
           if gh release view nightly >/dev/null 2>&1; then
             gh release upload nightly "${assets[@]}" --clobber
-            gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/nightly" -f sha="$GITHUB_SHA" -F force=true
+            # GitHub refuses this token when main has changed a workflow file since this
+            # commit. The files above are already replaced and installed copies read those,
+            # so a tag left on the previous commit must not stop the rest.
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/nightly" -f sha="$GITHUB_SHA" -F force=true ||
+              echo "::warning::The nightly tag stays on the previous commit. GitHub refused to move it to $GITHUB_SHA, usually because main has changed a workflow file since then. The next nightly of main's newest commit moves it."
             gh release edit nightly --title "$title" --notes-file "$RUNNER_TEMP/nightly-notes.md" --prerelease --latest=false
           else
             gh release create nightly "${assets[@]}" --target "$GITHUB_SHA" --title "$title" --notes-file "$RUNNER_TEMP/nightly-notes.md" --prerelease --latest=false
