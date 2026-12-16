@@ -178,6 +178,6 @@ installer and the app archive the updater installs are Developer ID signed and
 Apple notarized with the same script the nightly uses
 (`scripts/ci-sign-macos-dmg.sh`). The signing scripts are taken from `main`,
 not from the tag. A run started on the tag itself (`--ref v0.2.0`) cannot
-reach those secrets and publishes the Mac installer unsigned, as releases up
-to 0.1.7 alpha.5 were. Running the workflow again for the same tag replaces
-that release's installers and its `desktop-update.json`.
+reach those secrets and publishes the Mac installer unsigned. Running the
+workflow again for the same tag replaces that release's installers and its
+`desktop-update.json`.
