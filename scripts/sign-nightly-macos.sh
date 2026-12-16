@@ -52,6 +52,10 @@ else
 fi
 echo 'Signing macOS app bundle'
 codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$app"
+# The umask above keeps the scratch files private, but it also applies to what was added to the app,
+# including its signature. One account can install the app and another run it, so every account must
+# be able to open it. Permissions are not part of the signature.
+chmod -R u+w,go-w,a+rX "$app"
 node scripts/package-macos.mjs "$bundle"
 images=("$bundle"/dmg/*.dmg)
 dmg=${images[0]}
@@ -91,6 +95,12 @@ mounted=true
 codesign --verify --deep --strict -R "$(<apps/tray/src-tauri/src/desktop-update.requirement)" \
   "$mount/Emulation Server.app"
 spctl --assess --type execute --verbose=2 "$mount/Emulation Server.app"
+private=$(find "$mount/Emulation Server.app" ! -type l \
+  \( ! -perm -444 -o \( -type d -o -perm -100 \) ! -perm -111 \) -print)
+if [[ -n "$private" ]]; then
+  printf 'Not every account can open these parts of the app:\n%s\n' "$private" >&2
+  exit 1
+fi
 hdiutil detach "$mount" >/dev/null
 mounted=false
 mv "$dmg" "$output"

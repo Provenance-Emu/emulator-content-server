@@ -65,9 +65,33 @@ const signingTools = `#!/bin/bash
 set -euo pipefail
 case "\${0##*/}" in
   plutil) echo 'app.emulator-content-server' ;;
+  ditto)
+    # The script's own umask decides who can open what it creates, as it does for the helper.
+    mkdir -p "$2/Contents/Helpers"
+    echo fixture > "$2/Contents/Helpers/icloud-reader"
+    chmod u+x "$2/Contents/Helpers/icloud-reader"
+    ;;
+  codesign)
+    # A first signature adds a file, under the same umask.
+    app="\${!#}"
+    if [[ "$1" == --force && -d "$app" ]]; then echo fixture > "$app/Contents/CodeResources"; fi
+    ;;
+  hdiutil)
+    app='Emulation Server.app'
+    case "$1" in
+      attach)
+        if [[ "$6" != "$TEST_INPUT" ]]; then cp -Rp "\${5%/*}/bundle/macos/$app" "$5/"; fi
+        ;;
+      detach) rm -rf "$2/$app" ;;
+    esac
+    ;;
   node)
     mkdir "$2/dmg"
     cp "$TEST_INPUT" "$2/dmg/fixture.dmg"
+    contents="$2/macos/Emulation Server.app/Contents"
+    helpers="$contents/Helpers"
+    if [[ "$TEST_SCENARIO" == private ]]; then chmod go-rx "$helpers"; fi
+    ls -ld "$contents/CodeResources" "$helpers" "$helpers/icloud-reader" | cut -c1-10 > "$TEST_CALLS.modes"
     ;;
   xcrun)
     printf '%s %s\\n' "$1" "$2" >> "$TEST_CALLS"
@@ -77,7 +101,7 @@ case "\${0##*/}" in
       'stapler validate')
         attempt=$(grep -c '^stapler validate$' "$TEST_CALLS")
         case "$TEST_SCENARIO:$attempt" in
-          recovery:3) exit 0 ;;
+          recovery:3 | private:1) exit 0 ;;
           recovery:2) echo 'Error Domain=NSURLErrorDomain Code=-1001 "The request timed out."' >&2 ;;
           exhausted:*) echo 'Error Domain=NSURLErrorDomain Code=-1004 "Could not connect to the server."' >&2 ;;
           invalid:*) echo 'The staple and validate action failed because no ticket was attached.' >&2 ;;
@@ -109,6 +133,12 @@ for (const [scenario, description, status, validationCalls] of [
     'invalid',
     'a missing ticket fails immediately even with the same exit code',
     68,
+    ['stapler validate'],
+  ],
+  [
+    'private',
+    'an app that only the account that built it can open is not released',
+    1,
     ['stapler validate'],
   ],
 ]) {
@@ -148,6 +178,15 @@ for (const [scenario, description, status, validationCalls] of [
         'stapler staple',
         ...validationCalls,
       ]);
+      // One account can install the app and another run it, so every account must be able to.
+      if (scenario === 'private') {
+        assert.match(result.stderr, /not every account can open/i);
+      } else {
+        assert.equal(
+          await readFile(`${calls}.modes`, 'utf8'),
+          '-rw-r--r--\ndrwxr-xr-x\n-rwxr-xr-x\n',
+        );
+      }
       if (status === 0) {
         assert.deepEqual(await readFile(output), await readFile(input));
       } else {
