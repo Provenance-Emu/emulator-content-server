@@ -1,5 +1,6 @@
 import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import type {
   ServerUpdateDecision,
   ServerUpdateHistoryEntry,
@@ -12,6 +13,9 @@ import { findUpdate, stageUpdate, type UpdateCandidate } from './update-release.
 
 const checkInterval = 60 * 60_000;
 const snoozeDuration = 24 * checkInterval;
+// Every request has its own shorter limit. These end an attempt that outlives them anyway,
+// because a check that never settles would block every later check and the shutdown.
+const defaultLimits = { check: 2 * 60_000, install: 20 * 60_000, stop: 10_000 };
 
 interface Preferences {
   settings: ServerUpdateSettings;
@@ -57,6 +61,7 @@ export class ServerUpdater implements ServerUpdates {
     },
     private readonly restart: (id: string) => Promise<void>,
     private readonly source: { find: typeof findUpdate; stage: typeof stageUpdate },
+    private readonly limits: typeof defaultLimits,
   ) {}
 
   static async open(
@@ -64,6 +69,7 @@ export class ServerUpdater implements ServerUpdates {
     current: Build,
     restart: (id: string) => Promise<void>,
     source = { find: findUpdate, stage: stageUpdate },
+    limits = defaultLimits,
   ): Promise<ServerUpdater> {
     let unreadable = false;
     const value = (await readJson(join(directory, 'preferences.json')).catch(() => {
@@ -113,6 +119,7 @@ export class ServerUpdater implements ServerUpdates {
       },
       restart,
       source,
+      limits,
     );
     if (unreadable)
       updater.message = 'Update preferences could not be read. Update checks are off.';
@@ -169,8 +176,37 @@ export class ServerUpdater implements ServerUpdates {
   async stop(): Promise<void> {
     clearInterval(this.timer);
     this.abort.abort();
-    await this.task;
-    await this.activityWrite;
+    // Cancelled work normally settles at once and removes its partial download.
+    const settled = (async () => {
+      await this.task;
+      await this.activityWrite;
+    })();
+    await Promise.race([settled, delay(this.limits.stop, undefined, { ref: false })]);
+  }
+
+  /** Runs one attempt, cancelling it and moving on when it outlives its limit. */
+  private async within<T>(
+    limit: number,
+    message: string,
+    run: (signal: AbortSignal) => Promise<T>,
+  ): Promise<T> {
+    const attempt = new AbortController();
+    let timer: NodeJS.Timeout | undefined;
+    const expired = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        const error = new Error(message);
+        reject(error);
+        attempt.abort(error);
+      }, limit);
+    });
+    try {
+      return await Promise.race([
+        run(AbortSignal.any([this.abort.signal, attempt.signal])),
+        expired,
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   private saveActivity(): void {
@@ -250,7 +286,11 @@ export class ServerUpdater implements ServerUpdates {
 
   private async checkChannel(channel: Build['channel']): Promise<void> {
     try {
-      const update = await this.source.find(channel, this.current, this.abort.signal);
+      const update = await this.within(
+        this.limits.check,
+        'The update check took too long. It will be tried again.',
+        (signal) => this.source.find(channel, this.current, signal),
+      );
       // A preference change can complete while GitHub is responding.
       const { mode, channel: selected } = this.preferences.settings;
       if (this.saving || selected !== channel || mode === 'off' || this.abort.signal.aborted)
@@ -289,7 +329,9 @@ export class ServerUpdater implements ServerUpdates {
     this.phase = 'downloading';
     this.message = undefined;
     try {
-      await this.source.stage(this.directory, update, this.abort.signal);
+      await this.within(this.limits.install, 'The update took too long to download.', (signal) =>
+        this.source.stage(this.directory, update, signal),
+      );
       this.abort.signal.throwIfAborted();
       this.phase = 'restarting';
       await this.restart(update.build.id);

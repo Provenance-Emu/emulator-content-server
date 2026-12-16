@@ -70,6 +70,7 @@ test('manual decisions persist per build and automatic mode stages a newer build
   assert.equal(checks, 0);
   assert.equal(controller.status().settings.mode, 'off');
   await controller.configure({ channel: 'nightly', mode: 'manual' });
+  await delay(0);
   assert.equal(controller.status().prompt, true);
   const lastCheckedAt = controller.status().lastCheckedAt;
   assert.ok(lastCheckedAt);
@@ -155,4 +156,86 @@ test('download with a mismatched checksum never reaches extraction or stages a b
     /checksum did not match/,
   );
   assert.deepEqual(await readdir(directory), []);
+});
+
+const never = () => new Promise<never>(() => {});
+
+test('a check that never answers is given up and the next one still runs', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'ecs-update-stuck-check-'));
+  let checks = 0;
+  let signal: AbortSignal | undefined;
+  const updater = await ServerUpdater.open(
+    directory,
+    installed,
+    async () => {},
+    {
+      find: async (_channel, _current, given) => {
+        checks++;
+        signal = given;
+        return checks === 1 ? never() : update;
+      },
+      stage: async () => {},
+    },
+    { check: 20, install: 20, stop: 20 },
+  );
+  t.after(async () => {
+    await updater.stop();
+    await rm(directory, { recursive: true, force: true });
+  });
+  await updater.configure({ channel: 'nightly', mode: 'manual' });
+  assert.equal(updater.status().phase, 'checking');
+  await delay(100);
+  assert.equal(updater.status().phase, 'idle');
+  assert.match(updater.status().message ?? '', /took too long/);
+  assert.ok(updater.status().lastCheckedAt);
+  assert.equal(signal?.aborted, true);
+
+  await updater.decide({ action: 'check' });
+  await delay(0);
+  assert.equal(checks, 2);
+  assert.equal(updater.status().available?.id, newer.id);
+  assert.equal(updater.status().message, undefined);
+});
+
+test('a download that never finishes is given up without restarting the server', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'ecs-update-stuck-download-'));
+  const restarts: string[] = [];
+  const updater = await ServerUpdater.open(
+    directory,
+    installed,
+    async (id) => {
+      restarts.push(id);
+    },
+    { find: async () => update, stage: never },
+    { check: 5000, install: 500, stop: 20 },
+  );
+  t.after(async () => {
+    await updater.stop();
+    await rm(directory, { recursive: true, force: true });
+  });
+  await updater.configure({ channel: 'nightly', mode: 'automatic' });
+  await delay(0);
+  assert.equal(updater.status().phase, 'downloading');
+  await delay(700);
+  assert.equal(updater.status().phase, 'idle');
+  assert.match(updater.status().message ?? '', /took too long/);
+  assert.deepEqual(restarts, []);
+});
+
+test('stopping does not wait forever for a check that ignores being cancelled', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'ecs-update-stuck-stop-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const updater = await ServerUpdater.open(
+    directory,
+    installed,
+    async () => {},
+    { find: never, stage: async () => {} },
+    { check: 2000, install: 2000, stop: 20 },
+  );
+  await updater.configure({ channel: 'nightly', mode: 'manual' });
+  const stopped = await Promise.race([
+    updater.stop().then(() => 'stopped'),
+    delay(500, 'still waiting'),
+  ]);
+  assert.equal(stopped, 'stopped');
 });
