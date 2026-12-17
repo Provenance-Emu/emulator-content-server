@@ -62,6 +62,7 @@ impl Links {
                     "ifly-emu.com",
                     "provenance-emu.com",
                     "jaguar.provenance-emu.com",
+                    "virtualjaguar.org",
                 ][..],
             ),
         ]
