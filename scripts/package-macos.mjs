@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, stat, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { runRetryingWhenBusy } from './retry-when-busy.mjs';
 
 if (process.platform !== 'darwin') throw new Error('macOS packaging requires a macOS host');
 const bundle = resolve(process.argv[2] ?? 'apps/tray/src-tauri/target/release/bundle');
@@ -32,23 +33,19 @@ try {
   const version = JSON.parse(await readFile('apps/tray/src-tauri/tauri.conf.json', 'utf8')).version;
   const destination = join(output, `Emulation Server_${version}_${process.arch}.dmg`);
   // A drag-to-Applications image needs no Finder scripting or desktop session.
-  execFileSync(
-    hdiutil,
-    [
-      'create',
-      '-volname',
-      'Emulation Server',
-      '-srcfolder',
-      stage,
-      '-ov',
-      '-format',
-      'UDZO',
-      '-fs',
-      'HFS+',
-      destination,
-    ],
-    { stdio: 'inherit' },
-  );
+  await runRetryingWhenBusy(hdiutil, [
+    'create',
+    '-volname',
+    'Emulation Server',
+    '-srcfolder',
+    stage,
+    '-ov',
+    '-format',
+    'UDZO',
+    '-fs',
+    'HFS+',
+    destination,
+  ]);
   await mkdir(mount);
   execFileSync(hdiutil, ['attach', '-readonly', '-nobrowse', '-mountpoint', mount, destination]);
   try {
