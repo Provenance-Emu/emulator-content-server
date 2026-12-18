@@ -29,6 +29,12 @@ test('folder watching loads lazily, enables and detects a nested move without a 
   await expect(watching).not.toBeChecked();
   await watching.check();
   await expect(watching).toBeChecked();
+  // Move files only once the change is saved, so the test proves the watcher saw them.
+  await expect(watching).toBeEnabled();
+  await expect(policy.getByRole('status')).not.toHaveText(/Updating|Folder watching is off/);
+  await expect
+    .poll(async () => (await fixture.client.folderWatchPolicy(root.id)).enabled)
+    .toBe(true);
   const scans = fixture.requests.filter((request) => request.endsWith('/scan')).length;
   await mkdir(join(root.path, 'nested'));
   await rename(join(root.path, 'external.nes'), join(root.path, 'nested', 'renamed.nes'));

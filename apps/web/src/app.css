@@ -3034,6 +3034,10 @@ input.switch:disabled {
 .folder-rows .row-actions {
   justify-content: flex-start;
 }
+.folder-rows .numeric {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
 /* One modal holds every per-folder setting, one titled section each. */
 .folder-settings {
   display: grid;
