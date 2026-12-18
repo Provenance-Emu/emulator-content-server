@@ -1271,6 +1271,13 @@ button.danger.primary {
   background: var(--color-danger);
   color: var(--color-on-primary);
 }
+/* Stays red on hover and press: the primary hover and press rules would otherwise win. */
+button.danger.primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-danger) 88%, black);
+}
+button.danger.primary:active:not(:disabled) {
+  background: color-mix(in srgb, var(--color-danger) 78%, black);
+}
 /* A button inside a row, cell or card header: one step smaller than the page's own actions. */
 button.small,
 td > button,
@@ -2926,6 +2933,9 @@ details[open] > summary::before {
   margin: 0;
   min-width: 13rem;
   max-width: min(20rem, calc(100vw - 1rem));
+  /* On a short window or at high zoom the menu scrolls inside, so every action stays reachable. */
+  max-height: calc(100dvh - 1rem);
+  overflow-y: auto;
   padding: var(--space-1);
   border: var(--border-width) solid var(--color-border);
   border-radius: var(--radius-control);
