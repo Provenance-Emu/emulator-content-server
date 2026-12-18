@@ -114,6 +114,8 @@
     return () => {
       live = false;
       clearInterval(timer);
+      // A review request not shown before leaving belongs to this visit only.
+      reviewRequest.set(null);
     };
   });
   async function run(kind: 'scan' | 'match', rootId: string) {
