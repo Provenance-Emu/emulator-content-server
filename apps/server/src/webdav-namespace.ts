@@ -187,7 +187,7 @@ export function createDavNamespace(context: ServerContext, actor: Actor): DavNam
           const metadata = await sourceMetadata(full, source.id);
           size = metadata.size;
           modifiedAt = metadata.modifiedAt;
-          etag = metadata.etag;
+          etag = metadata.downloadEtag;
         }
       } catch {
         /* Preserve catalog metadata offline; content reads recheck presence. */

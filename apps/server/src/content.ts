@@ -1,5 +1,6 @@
-import { stat } from 'node:fs/promises';
+import { type FileHandle, open, stat } from 'node:fs/promises';
 import { relative } from 'node:path';
+import { pipeline, Transform } from 'node:stream';
 import type { CatalogDatabase } from '@ecs/database';
 import { type Actor, DomainError } from '@ecs/domain';
 import {
@@ -21,7 +22,7 @@ import {
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { ServerContext } from './context.js';
 import { assetDecision, requireActor } from './http.js';
-import { sourceMetadata } from './source-metadata.js';
+import { downloadEtag, sourceMetadata } from './source-metadata.js';
 export async function blobRoot(context: ServerContext, sha256: string): Promise<string> {
   const record = context.catalog.blobRecord(sha256);
   if (!record?.locationId) return context.dataDir;
@@ -134,13 +135,48 @@ export async function sendSourceContent(
   if (live.availability === 'offline') {
     throw new DomainError('source-offline', 503, 'That disk is not connected');
   }
-  const { etag, size } = await sourceMetadata(full, source.id);
+  // The strong tag is what lets a dropped download continue: If-Range never matches a weak one.
+  // Answers without a body need only the file's metadata, so they never open it.
+  const { downloadEtag: etag, size } = await sourceMetadata(full, source.id);
   reply.header('accept-ranges', 'bytes');
   reply.header('etag', etag);
   if (etagMatches(headerString(request, 'if-none-match'), etag)) {
     return reply.status(304).send();
   }
-  return sendRange(request, reply, { path: full, offset: 0, size, etag });
+  if (request.method === 'HEAD')
+    return sendRange(request, reply, { path: full, offset: 0, size, etag });
+  // The body, its size and the tag If-Range is checked against all come from one open file, so a
+  // file replaced at this path meanwhile can never be spliced into a resumed download.
+  let handle: FileHandle;
+  try {
+    handle = await open(full, 'r');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT')
+      throw new DomainError('not-found', 404, 'Source file not found');
+    throw error;
+  }
+  let opened: { size: number; etag: string; handle: OpenedFile };
+  try {
+    const info = await handle.stat({ bigint: true });
+    if (!info.isFile()) throw new DomainError('not-found', 404, 'Source file not found');
+    opened = {
+      size: Number(info.size),
+      etag: downloadEtag(source.id, info.size, info.mtimeNs),
+      handle: { file: handle, size: info.size, mtimeNs: info.mtimeNs },
+    };
+  } catch (error) {
+    await handle.close();
+    throw error;
+  }
+  reply.header('etag', opened.etag);
+  return sendRange(request, reply, { path: full, offset: 0, ...opened });
+}
+
+/** An open file, with the size and modification time that its tag was built from. */
+export interface OpenedFile {
+  file: FileHandle;
+  size: bigint;
+  mtimeNs: bigint;
 }
 
 /**
@@ -201,11 +237,97 @@ export async function sendContent(
   });
 }
 
+/**
+ * Sends the bytes, or the asked-for range of them. With `handle`, the bytes come from that open
+ * file rather than `path`, and this closes it on every outcome: once the body ends, fails or the
+ * client goes away. A file edited in place while it is sent breaks the transfer instead of
+ * finishing it, so a resumed download never joins old bytes to new ones.
+ */
 export async function sendRange(
   request: FastifyRequest,
   reply: FastifyReply,
-  source: { path: string; offset: number; size: number; etag: string; keep?: boolean },
+  source: {
+    path: string;
+    offset: number;
+    size: number;
+    etag: string;
+    keep?: boolean;
+    handle?: OpenedFile;
+  },
 ): Promise<FastifyReply> {
+  const { handle } = source;
+  let streaming = false;
+  try {
+    const body = rangeBody(request, reply, source);
+    if (!body) return reply;
+    if (!handle) {
+      const reader = new FileContentReader(source.path, source.offset + source.size);
+      return reply.send(reader.openRange(source.offset + body.start, source.offset + body.end));
+    }
+    const stream = unchangedBody(
+      reply,
+      handle,
+      source.offset + body.start,
+      source.offset + body.end,
+    );
+    streaming = true;
+    return reply.send(stream);
+  } finally {
+    if (handle && !streaming) await handle.file.close();
+  }
+}
+
+/**
+ * Reads the range from the open file and checks, after each chunk is read and before it is sent,
+ * that the file still has the size and modification time its tag was built from. A chunk is a
+ * mebibyte, so the check is one fstat per mebibyte read, which costs far less than the read; and
+ * because every chunk is checked after it was read, no byte written after the tag was made is ever
+ * sent. A change breaks the transfer, so the client asks again and gets the new tag.
+ */
+function unchangedBody(
+  reply: FastifyReply,
+  opened: OpenedFile,
+  start: number,
+  end: number,
+): Transform {
+  const { file, size, mtimeNs } = opened;
+  // At the end of the range this closes the file itself, once nothing more will be read or
+  // checked: the read stream closing it at its end could race a check still waiting on the last
+  // chunk. When the transfer ends early (a changed file, or Fastify destroying the body because
+  // the client went away), pipeline destroys the read stream, and a file stream's destroy closes
+  // its handle whatever autoClose says; the close below then has nothing left to do. Keep this a
+  // pipeline: a plain pipe would not pass the body's destroy back and the file would stay open.
+  const read = file.createReadStream({ start, end, highWaterMark: 1024 * 1024, autoClose: false });
+  // A failure before the first byte becomes an error answer, which must not carry the file's tag
+  // or range. Fastify replaces the length and type itself.
+  const failed = (error: Error) => {
+    if (!reply.raw.headersSent) reply.removeHeader('etag').removeHeader('content-range');
+    return error;
+  };
+  read.on('error', failed);
+  const checked = new Transform({
+    transform(chunk, _encoding, callback) {
+      file.stat({ bigint: true }).then(
+        (now) => {
+          if (now.size === size && now.mtimeNs === mtimeNs) return callback(null, chunk);
+          callback(failed(new Error('The file changed while it was being sent')));
+        },
+        (error: Error) => callback(failed(error)),
+      );
+    },
+  });
+  pipeline(read, checked, () => {
+    file.close().catch(() => {});
+  });
+  return checked;
+}
+
+/** Sets the status and headers. Returns the byte range to send, or nothing when the answer is sent. */
+function rangeBody(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  source: { size: number; etag: string; keep?: boolean },
+): { start: number; end: number } | undefined {
   const { size } = source;
   const rangeHeader = headerString(request, 'range');
   let status = 200;
@@ -217,7 +339,8 @@ export async function sendRange(
       throw new DomainError('invalid-range', 400, 'Only one byte range is supported');
     }
     if (parsed.type === 'unsatisfiable') {
-      return reply.status(416).header('content-range', `bytes */${size}`).send();
+      reply.status(416).header('content-range', `bytes */${size}`).send();
+      return undefined;
     }
     status = 206;
     start = parsed.start;
@@ -228,9 +351,12 @@ export async function sendRange(
   const length = size === 0 ? 0 : end - start + 1;
   reply.header('content-type', 'application/octet-stream');
   reply.header('content-length', String(length));
-  if (request.method === 'HEAD' || length === 0) return reply.status(status).send();
-  const reader = new FileContentReader(source.path, source.offset + size);
-  return reply.status(status).send(reader.openRange(source.offset + start, source.offset + end));
+  reply.status(status);
+  if (request.method === 'HEAD' || length === 0) {
+    reply.send();
+    return undefined;
+  }
+  return { start, end };
 }
 
 function headerString(request: FastifyRequest, name: string): string | undefined {
