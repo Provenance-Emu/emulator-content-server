@@ -95,6 +95,7 @@ import {
 } from './library-jobs.js';
 import { accessView, peerAddress } from './local-access.js';
 import { reserveContentRoots } from './root-mutations.js';
+import { SECURE_CERTIFICATE_PATH, SECURE_PROFILE_PATH } from './secure-access.js';
 import { registerSourceGroups } from './source-groups.js';
 import { registerSourceMatching } from './source-matching.js';
 import { organizationFolderIdentity, registerSourceOrganization } from './source-organization.js';
@@ -356,6 +357,16 @@ export function registerRoutes(
       icloudSaves: context.icloud !== undefined,
       webPlayback: Boolean(context.player || context.playerProfiles.size),
       trashRetentionDays: TRASH_RETENTION_DAYS,
+      ...(context.secureAccess
+        ? {
+            secureAccess: {
+              port: context.secureAccess.port,
+              profilePath: SECURE_PROFILE_PATH,
+              certificatePath: SECURE_CERTIFICATE_PATH,
+              fingerprint: context.secureAccess.material().authorityFingerprint,
+            },
+          }
+        : {}),
     });
   });
 

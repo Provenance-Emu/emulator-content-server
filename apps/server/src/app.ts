@@ -32,6 +32,8 @@ import { loadPlayerCatalogSnapshot } from './player-catalog-file.js';
 import { registerPlayerIsolation } from './player-isolation.js';
 import { loadPlayerProfiles } from './player-profiles.js';
 import { registerRoutes } from './routes.js';
+import { registerSecureAccess } from './secure-access.js';
+import { holdSecureListener } from './secure-listener.js';
 import { registerServerUpdates, type ServerUpdates } from './server-updates.js';
 import { type RetentionResult, scheduleRetention } from './trash.js';
 import { davAuthenticator, isDavRequest, registerWebDav } from './webdav.js';
@@ -88,6 +90,14 @@ export async function openServer(options: OpenServerOptions): Promise<{
    * a server without local trust, Windows, or a folder that cannot take the file.
    */
   offerLocalOwnerSignIn: () => Promise<boolean>;
+  /**
+   * Call after `listen`. Opens an HTTPS listener for browsers with a certificate from this
+   * server's own local authority. The plain port and every API client are unaffected. False when
+   * it could not be opened.
+   */
+  holdSecureAddress: (listen: { host: string; port: number }) => Promise<boolean>;
+  /** The HTTPS address this run serves, named for the home network, or null. */
+  secureAddress: () => { name: string; port: number; fingerprint: string } | null;
   /**
    * Call after `listen` and before `offerLocalOwnerSignIn`. When the server listens beyond
    * loopback, also binds `127.0.0.1` on the same port so no other program can stand in for it
@@ -190,6 +200,32 @@ export async function openServer(options: OpenServerOptions): Promise<{
       loopback = await holdLoopbackListener(app);
       return loopback !== null;
     },
+    /**
+     * Opens the HTTPS address for browsers on `port` beside the plain one. False when it could
+     * not be opened; the server keeps running on plain HTTP either way.
+     */
+    holdSecureAddress: async (listen: { host: string; port: number }) => {
+      if (context.secureAccess) return true;
+      context.secureAccess = await holdSecureListener(app, {
+        dataDir,
+        label: context.catalog.server().displayName,
+        host: listen.host,
+        port: listen.port,
+      });
+      return context.secureAccess !== null;
+    },
+    secureAddress: () => {
+      const secure = context.secureAccess;
+      if (!secure) return null;
+      const names = secure.material().names;
+      const name =
+        names.find((entry) => entry.endsWith('.local')) ??
+        names.find(
+          (entry) => entry !== 'localhost' && !entry.includes(':') && !/^127\./.test(entry),
+        ) ??
+        'localhost';
+      return { name, port: secure.port, fingerprint: secure.material().authorityFingerprint };
+    },
     offerLocalOwnerSignIn: async () => {
       if (!context.localTrust || context.localOwnerKey) return !!context.localOwnerKey;
       context.localOwnerKey = await writeLocalOwnerKey(dataDir);
@@ -199,6 +235,8 @@ export async function openServer(options: OpenServerOptions): Promise<{
       await context.localOwnerKey?.remove();
       await closeLoopbackListener(loopback);
       loopback = null;
+      await context.secureAccess?.close();
+      context.secureAccess = null;
       await app.close();
     },
     runRetention: (now) => app.runRetention(now),
@@ -391,6 +429,7 @@ export async function buildApp(
   registerFolderWatchRoutes(app, context, folderWatcher);
   registerWebDav(app, context);
   registerApiDocs(app);
+  registerSecureAccess(app, context);
   registerRoutes(app, context, (rootId) => folderWatcher.reconcile(rootId), startup?.activated);
   registerPluginManagement(app, context, pluginManagement);
   registerPlayerManagement(app, context);

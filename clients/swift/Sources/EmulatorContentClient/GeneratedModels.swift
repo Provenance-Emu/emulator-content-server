@@ -98,8 +98,9 @@ public struct Capabilities: Codable, Equatable, Sendable {
     public var authentication: [String]
     public var bootstrapped: Bool?
     public var trash: TrashPolicy?
+    public var secureAccess: SecureAccess?
 
-    public init(`protocol`: ProtocolInfo, minClientVersion: String, features: FeatureFlags, limits: Limits, authentication: [String], bootstrapped: Bool? = nil, trash: TrashPolicy? = nil) {
+    public init(`protocol`: ProtocolInfo, minClientVersion: String, features: FeatureFlags, limits: Limits, authentication: [String], bootstrapped: Bool? = nil, trash: TrashPolicy? = nil, secureAccess: SecureAccess? = nil) {
         self.`protocol` = `protocol`
         self.minClientVersion = minClientVersion
         self.features = features
@@ -107,6 +108,21 @@ public struct Capabilities: Codable, Equatable, Sendable {
         self.authentication = authentication
         self.bootstrapped = bootstrapped
         self.trash = trash
+        self.secureAccess = secureAccess
+    }
+}
+
+public struct SecureAccess: Codable, Equatable, Sendable {
+    public var port: Int
+    public var profilePath: String
+    public var certificatePath: String
+    public var fingerprint: String
+
+    public init(port: Int, profilePath: String, certificatePath: String, fingerprint: String) {
+        self.port = port
+        self.profilePath = profilePath
+        self.certificatePath = certificatePath
+        self.fingerprint = fingerprint
     }
 }
 

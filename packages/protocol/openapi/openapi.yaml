@@ -3108,6 +3108,22 @@ components:
           items: { type: string }
         bootstrapped: { type: boolean }
         trash: { $ref: '#/components/schemas/TrashPolicy' }
+        secureAccess: { $ref: '#/components/schemas/SecureAccess' }
+    SecureAccess:
+      type: object
+      description: >-
+        Present when the server also serves an HTTPS address for browsers, on the same host
+        and a second port, with a certificate from the server's own local authority. API
+        clients keep using the address they already have; nothing about the plain address
+        changes. A device trusts the authority once by installing profilePath (iOS, iPadOS,
+        macOS) or certificatePath (other systems). The authority is limited to .local names,
+        localhost, and private, link-local and VPN addresses.
+      required: [port, profilePath, certificatePath, fingerprint]
+      properties:
+        port: { type: integer, description: TCP port of the HTTPS address. }
+        profilePath: { type: string, description: Same-origin path of a configuration profile that installs the authority. }
+        certificatePath: { type: string, description: Same-origin path of the authority certificate in DER. }
+        fingerprint: { type: string, description: 'SHA-256 of the authority certificate, colon-separated upper-case hex, as Apple shows it under More Details.' }
     TrashPolicy:
       type: object
       required: [retentionDays]

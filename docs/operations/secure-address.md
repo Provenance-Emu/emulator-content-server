@@ -1,0 +1,43 @@
+# Secure address (HTTPS on the home network)
+
+Browsers only let a page install as an app (Safari's Add to Dock and Add to Home Screen with offline support), keep an offline copy, or use several device features when the page is at an `https` address, or at `http://localhost` on the server's own computer. A server opened from another device at `http://studio.local:8473` gets none of that.
+
+## What the server does
+
+When `serve` listens on a non-loopback address (for example `--host 0.0.0.0`) and is not `--public`, it also opens **HTTPS on port 8443** beside the plain port.
+
+- **The plain port does not change.** `8473` keeps serving plain HTTP. Provenance, iCube, iFly, the Swift and TypeScript clients, WebDAV, and third-party clients keep working without any change. Discovery TXT records are unchanged.
+- **Own local authority.** On first start the server makes a certificate authority in `<data dir>/tls/` (keys `0600`) and issues a server certificate for `localhost`, the computer's `.local` names, and its home-network addresses. The authority is name-constrained: it can only vouch for `.local`, `localhost`, and private or link-local addresses, never a public website. The server certificate lasts 397 days (Apple's limit is 825), is renewed automatically 30 days before expiry, and is reissued when the computer's names or addresses change. The authority itself is kept, so devices only trust it once.
+- **Setup downloads, no sign-in needed:** `/setup/secure-access.mobileconfig` (iOS, iPadOS, macOS profile) and `/setup/secure-access.cer` (DER, everything else). Both return 404 when there is no secure address.
+- **Capabilities:** `GET /api/v1/capabilities` gains an optional `secureAccess` object (`port`, `profilePath`, `certificatePath`, `fingerprint`). The web interface uses it to show setup steps under Settings › This browser.
+- **Redirect, browser pages only.** The plain port answers a browser page request for `/ui/` with a 307 to the secure address only when the browser has already opened the secure address (it holds the `ecs-secure` cookie that address sets), is not on the server's own computer, and used a host name the certificate covers. API routes, WebDAV, assets and every non-browser client are never redirected, and a browser that does not trust the certificate yet is never sent to a warning page.
+
+Moving from `http` to `https` is a new origin to the browser, so you sign in once more there.
+
+## Options
+
+| Flag | Environment | Effect |
+| --- | --- | --- |
+| `--https-port N` | `ECS_HTTPS_PORT=N` | Use port N for the secure address. |
+| `--no-https` | `ECS_HTTPS=0` | Do not open a secure address. |
+
+`ecs service install` records either flag when given. The Docker sample publishes only `8473`; publish `8443` too to use the secure address from the container.
+
+## Trust it on a device
+
+**iPhone or iPad**
+
+1. In Safari, open `http://<server>.local:8473/setup/secure-access.mobileconfig` and tap **Allow**.
+2. Open **Settings › Profile Downloaded** and tap **Install**.
+3. Open **Settings › General › About › Certificate Trust Settings** and turn on the switch for the server.
+4. Open `https://<server>.local:8443/ui/`, sign in, then **Share › Add to Home Screen**.
+
+**Mac**
+
+1. Open the same profile address in Safari, then double-click the downloaded profile.
+2. Open **System Settings › General › Device Management** (Privacy & Security › Profiles on older macOS) and install it.
+3. Open `https://<server>.local:8443/ui/`, sign in, then **File › Add to Dock**.
+
+Compare the fingerprint the server prints at start-up (and shows in Settings › This browser) with the one the device shows before trusting it.
+
+Removing the profile, or deleting `<data dir>/tls/`, revokes the trust; deleting the folder makes a new authority that devices must trust again.

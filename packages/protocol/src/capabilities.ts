@@ -50,6 +50,13 @@ export function buildCapabilities(input: {
   icloudSaves?: boolean;
   /** Days a deleted game or file stays restorable. Omit when the server keeps no trash. */
   trashRetentionDays?: number;
+  /** The HTTPS address for browsers, when this run serves one. */
+  secureAccess?: {
+    port: number;
+    profilePath: string;
+    certificatePath: string;
+    fingerprint: string;
+  };
 }): Capabilities {
   return {
     protocol: { major: API_MAJOR, minor: API_MINOR, path: API_PATH },
@@ -81,5 +88,6 @@ export function buildCapabilities(input: {
     ...(input.trashRetentionDays === undefined
       ? {}
       : { trash: { retentionDays: input.trashRetentionDays } }),
+    ...(input.secureAccess === undefined ? {} : { secureAccess: input.secureAccess }),
   };
 }

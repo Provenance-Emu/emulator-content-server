@@ -14,6 +14,13 @@ export interface BrowserScope {
   navigator?: { userAgent?: string; maxTouchPoints?: number; standalone?: boolean };
   isSecureContext?: boolean;
   matchMedia?: (query: string) => { matches: boolean };
+  location?: {
+    protocol: string;
+    hostname: string;
+    pathname: string;
+    search?: string;
+    hash?: string;
+  };
 }
 
 export function browserKind(scope: BrowserScope): BrowserKind {
@@ -139,6 +146,8 @@ export interface AbilityHelp {
 /** Abilities every browser withholds from a page loaded over plain http. */
 const SECURE_ONLY = new Set<string>([
   'isolation.sharedMemory',
+  'wasm.threads',
+  'screen.pictureInPicture',
   'graphics.webgpu',
   'graphics.videoEncoder',
   'storage.files',
@@ -155,13 +164,54 @@ const SECURE_ONLY = new Set<string>([
 /** Only Chrome and Edge on a computer offer these; nothing switches them on elsewhere. */
 const CHROMIUM_DESKTOP_ONLY = new Set<string>(['input.hid', 'input.serial', 'input.keyboardLock']);
 
+/** WebKit has no implementation of these at all, so Safari has no setting to point at. */
+const NOT_IN_WEBKIT = new Set<string>([
+  'input.hid',
+  'input.serial',
+  'input.midi',
+  'input.keyboardLock',
+]);
+
+/**
+ * The exact name Safari shows under Feature Flags for each ability that has one, copied from
+ * WebKit's `UnifiedWebPreferences.yaml` (`humanReadableName`). Most are on by default in
+ * current Safari; the flag is only worth checking when a probe still says no.
+ */
+export const SAFARI_FLAGS: Partial<Record<string, string>> = {
+  'wasm.simd': 'WebAssembly SIMD',
+  'wasm.relaxedSimd': 'WebAssembly Relaxed SIMD',
+  'wasm.memory64': 'WebAssembly Memory64',
+  'wasm.tailCalls': 'WebAssembly Tail Calls',
+  'wasm.stackSwitching': 'JavaScript Promise Integration',
+  'graphics.webgpu': 'WebGPU',
+  'graphics.offscreenCanvas': 'OffscreenCanvas',
+  'graphics.videoEncoder': 'WebCodecs Video API',
+  'storage.files': 'File System API',
+  'storage.persist': 'Storage API',
+  'storage.locks': 'Web Locks API',
+  'input.rumble': 'Gamepad.vibrationActuator support',
+  'screen.wakeLock': 'Screen Wake Lock API',
+  // Listed as a test feature: Safari Technology Preview may show it, Safari may not.
+  'screen.pictureInPicture': 'Document Picture-in-Picture API',
+};
+
+function safariFlag(browser: 'safari' | 'ios', flag: string): string {
+  return browser === 'ios'
+    ? `Open Settings › Apps › Safari › Advanced › Feature Flags and turn on “${flag}”. Then close and reopen the app.`
+    : `In Safari, open Settings › Advanced and tick “Show features for web developers”. Then open the Feature Flags tab and turn on “${flag}”. Quit and reopen Safari and the app from the Dock. Safari Technology Preview has its own, newer list.`;
+}
+
+/** Whether the ability is held back only because this page is on plain http. */
+export function needsSecureAddress(id: string): boolean {
+  return SECURE_ONLY.has(id);
+}
+
 const experimental: Record<BrowserKind, string> = {
   chromium:
     'Update the browser first. If it is still missing, open chrome://flags, turn on Experimental WebAssembly, and restart the browser.',
   edge: 'Update the browser first. If it is still missing, open edge://flags, turn on Experimental WebAssembly, and restart the browser.',
-  safari:
-    'Update Safari first. If it is still missing, open Safari › Settings › Advanced, tick Show features for web developers, then look for it under Feature Flags.',
-  ios: 'Update iOS first. If it is still missing, open Settings › Apps › Safari › Advanced › Feature Flags and look for it there.',
+  safari: 'Update Safari. Current Safari has this on, with no switch for it.',
+  ios: 'Update iOS or iPadOS. Current Safari has this on, with no switch for it.',
   android:
     'Update the browser first. If it is still missing, open chrome://flags, turn on Experimental WebAssembly, and restart the browser.',
   firefox: 'Update Firefox first. If it is still missing, open about:config and search for “wasm”.',
@@ -201,6 +251,19 @@ export function abilityHelp(
       kind: 'player',
       text: 'Only the player switches this on, when a game starts. The player’s own “This browser” list shows whether it worked.',
     };
+  const apple = input.browser === 'safari' || input.browser === 'ios';
+  if (apple && NOT_IN_WEBKIT.has(id))
+    return {
+      kind: 'elsewhere',
+      text:
+        id === 'input.midi'
+          ? 'Safari does not have this, and no setting adds it. Chrome, Edge and Firefox on a computer do.'
+          : 'Safari does not have this, and no setting adds it. Chrome and Edge on a computer do.',
+    };
+  const flag = SAFARI_FLAGS[id];
+  if (apple && flag)
+    return { kind: 'switch', text: safariFlag(input.browser as 'safari' | 'ios', flag) };
+  if (apple && id.startsWith('wasm.')) return { kind: 'switch', text: experimental[input.browser] };
   if (CHROMIUM_DESKTOP_ONLY.has(id) && input.browser !== 'chromium' && input.browser !== 'edge')
     return {
       kind: 'elsewhere',
@@ -209,4 +272,65 @@ export function abilityHelp(
   if (id === 'graphics.webgpu') return { kind: 'switch', text: webgpu[input.browser] };
   if (id.startsWith('wasm.')) return { kind: 'switch', text: experimental[input.browser] };
   return null;
+}
+
+export interface SecureSetup {
+  /** The trust profile (Apple) or certificate (everything else), on this same origin. */
+  profile: string;
+  profileLabel: string;
+  steps: string[];
+  /** This page at the server's https address. */
+  address: string;
+  fingerprint: string;
+}
+
+/**
+ * Steps to trust the server's local certificate and move to its https address, or null when
+ * the page is already secure or the server offers no secure address. The server's address
+ * stays the one in the bar, because the certificate names the addresses it answers on.
+ */
+export function secureSetup(input: {
+  browser: BrowserKind;
+  secure: boolean;
+  access?: {
+    port: number;
+    profilePath: string;
+    certificatePath: string;
+    fingerprint: string;
+  } | null;
+  location?: BrowserScope['location'];
+}): SecureSetup | null {
+  const { access, location } = input;
+  if (input.secure || !access || !location || location.protocol !== 'http:') return null;
+  const host = location.hostname.includes(':') ? `[${location.hostname}]` : location.hostname;
+  const address = `https://${host}:${access.port}${location.pathname}${location.search ?? ''}${location.hash ?? ''}`;
+  const apple = input.browser === 'ios' || input.browser === 'safari';
+  const steps =
+    input.browser === 'ios'
+      ? [
+          'Tap Allow, then open Settings and tap Profile Downloaded. Tap Install.',
+          'Open Settings › General › About › Certificate Trust Settings and turn on the switch for this server.',
+        ]
+      : input.browser === 'safari'
+        ? [
+            'Double-click the downloaded profile, then open System Settings › General › Device Management (Privacy & Security › Profiles on older macOS) and install it.',
+          ]
+        : input.browser === 'android'
+          ? [
+              'Open Settings › Security › Encryption & credentials › Install a certificate › CA certificate and pick the downloaded file.',
+            ]
+          : input.browser === 'firefox'
+            ? [
+                'Open Settings › Privacy & Security › Certificates › View Certificates › Authorities › Import and pick the downloaded file. Tick “Trust this CA to identify websites”.',
+              ]
+            : [
+                'Open the downloaded file and add it to your system’s trusted root certificates (Keychain Access on a Mac, “Trusted Root Certification Authorities” on Windows).',
+              ];
+  return {
+    profile: apple ? access.profilePath : access.certificatePath,
+    profileLabel: apple ? 'Download the trust profile.' : 'Download the certificate.',
+    steps,
+    address,
+    fingerprint: access.fingerprint,
+  };
 }

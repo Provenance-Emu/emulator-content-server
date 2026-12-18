@@ -1,0 +1,189 @@
+import assert from 'node:assert/strict';
+import { X509Certificate } from 'node:crypto';
+import { mkdtemp, rm, stat } from 'node:fs/promises';
+import { request as httpsRequest } from 'node:https';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { openServer } from '../src/index.js';
+import { ensureLocalTls, permittedAddress } from '../src/local-tls.js';
+
+const names = { dns: ['localhost', 'studio.local'], ips: ['127.0.0.1', '::1', '192.168.1.50'] };
+
+test('the local authority is name-constrained and the server certificate is reused until it must change', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'ecs-tls-'));
+  try {
+    const now = new Date('2026-12-18T12:00:00Z');
+    const first = await ensureLocalTls(dir, 'Den Server', names, now);
+    const authority = new X509Certificate(first.authorityDer);
+    assert.equal(authority.ca, true);
+    assert.ok(authority.subject.includes('Den Server local authority'));
+    const leaf = new X509Certificate(first.cert);
+    assert.ok(leaf.checkIssued(authority));
+    assert.ok(leaf.verify(authority.publicKey));
+    assert.equal(leaf.checkHost('studio.local'), 'studio.local');
+    assert.equal(leaf.checkIP('192.168.1.50'), '192.168.1.50');
+    // Apple refuses server certificates valid for more than 825 days.
+    const days = (Date.parse(leaf.validTo) - Date.parse(leaf.validFrom)) / 86_400_000;
+    assert.ok(days <= 398, `leaf valid ${days} days`);
+    assert.equal((await stat(join(dir, 'tls', 'authority-key.pem'))).mode & 0o777, 0o600);
+    assert.equal((await stat(join(dir, 'tls', 'server-key.pem'))).mode & 0o777, 0o600);
+
+    const again = await ensureLocalTls(dir, 'Den Server', names, now);
+    assert.equal(again.cert, first.cert, 'same names keep the same certificate');
+    const moved = await ensureLocalTls(
+      dir,
+      'Den Server',
+      { ...names, ips: [...names.ips, '10.0.0.9'] },
+      now,
+    );
+    assert.notEqual(moved.cert, first.cert, 'a new address gets a new certificate');
+    assert.equal(
+      moved.authorityFingerprint,
+      first.authorityFingerprint,
+      'the trusted authority stays',
+    );
+    const late = await ensureLocalTls(
+      dir,
+      'Den Server',
+      { ...names, ips: [...names.ips, '10.0.0.9'] },
+      new Date(Date.parse(leaf.validTo) - 86_400_000),
+    );
+    assert.notEqual(late.cert, moved.cert, 'renewed near expiry');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('only home-network addresses go in the certificate', () => {
+  for (const address of [
+    '192.168.0.4',
+    '10.1.2.3',
+    '172.20.0.1',
+    '100.100.1.1',
+    'fd00::1',
+    'fe80::1',
+  ])
+    assert.equal(permittedAddress(address), true, address);
+  for (const address of ['8.8.8.8', '172.32.0.1', '2001:db8::1'])
+    assert.equal(permittedAddress(address), false, address);
+});
+
+test('without a secure address the setup downloads are absent and nothing redirects', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'ecs-secure-off-'));
+  const server = await openServer({ dataDir: dir, loginLimit: 50 });
+  try {
+    const profile = await server.app.inject({
+      method: 'GET',
+      url: '/setup/secure-access.mobileconfig',
+    });
+    assert.equal(profile.statusCode, 404);
+    const capabilities = await server.app.inject({ method: 'GET', url: '/api/v1/capabilities' });
+    assert.equal(capabilities.json().secureAccess, undefined);
+    const page = await server.app.inject({
+      method: 'GET',
+      url: '/ui/',
+      remoteAddress: '192.168.1.20',
+      headers: { host: 'studio.local:8473', accept: 'text/html', cookie: 'ecs-secure=1' },
+    });
+    assert.notEqual(page.statusCode, 307);
+  } finally {
+    await server.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('the secure address serves the same app and the plain port only redirects trusted browser pages', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'ecs-secure-'));
+  const server = await openServer({ dataDir: dir, loginLimit: 50 });
+  try {
+    await server.app.listen({ host: '127.0.0.1', port: 0 });
+    assert.equal(await server.holdSecureAddress({ host: '127.0.0.1', port: 0 }), true);
+    const secure = server.secureAddress();
+    assert.ok(secure);
+
+    const capabilities = (
+      await server.app.inject({ method: 'GET', url: '/api/v1/capabilities' })
+    ).json();
+    assert.equal(capabilities.secureAccess.port, secure.port);
+    assert.equal(capabilities.secureAccess.profilePath, '/setup/secure-access.mobileconfig');
+    assert.match(capabilities.secureAccess.fingerprint, /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/);
+
+    const profile = await server.app.inject({
+      method: 'GET',
+      url: '/setup/secure-access.mobileconfig',
+    });
+    assert.equal(profile.statusCode, 200);
+    assert.equal(profile.headers['content-type'], 'application/x-apple-aspen-config');
+    assert.match(profile.body, /com\.apple\.security\.root/);
+    const certificate = await server.app.inject({ method: 'GET', url: '/setup/secure-access.cer' });
+    assert.equal(certificate.statusCode, 200);
+    const authority = new X509Certificate(certificate.rawPayload);
+
+    // Over TLS, trusting only the served authority, the whole application answers.
+    const answer = await new Promise<{ status: number; cookie: string | undefined; body: string }>(
+      (resolve, reject) => {
+        const outgoing = httpsRequest(
+          {
+            host: '127.0.0.1',
+            servername: 'localhost',
+            port: secure.port,
+            path: '/ui/',
+            headers: { accept: 'text/html', 'sec-fetch-mode': 'navigate' },
+            ca: authority.toString(),
+          },
+          (response) => {
+            let body = '';
+            response.on('data', (chunk) => {
+              body += chunk;
+            });
+            response.on('end', () =>
+              resolve({
+                status: response.statusCode ?? 0,
+                cookie: response.headers['set-cookie']?.[0],
+                body,
+              }),
+            );
+          },
+        );
+        outgoing.on('error', reject);
+        outgoing.end();
+      },
+    );
+    assert.notEqual(answer.status, 0);
+    assert.match(answer.cookie ?? '', /^ecs-secure=1;/);
+
+    const page = (headers: Record<string, string>, remoteAddress = '192.168.1.20', url = '/ui/') =>
+      server.app.inject({
+        method: 'GET',
+        url,
+        remoteAddress,
+        headers: { host: 'localhost:8473', accept: 'text/html', ...headers },
+      });
+    const moved = await page({ cookie: 'ecs-secure=1' });
+    assert.equal(moved.statusCode, 307);
+    assert.equal(moved.headers.location, `https://localhost:${secure.port}/ui/`);
+    // Never a browser that has not opened the secure address yet.
+    assert.notEqual((await page({})).statusCode, 307);
+    // Never the server's own computer, which is already secure at http://localhost.
+    assert.notEqual((await page({ cookie: 'ecs-secure=1' }, '127.0.0.1')).statusCode, 307);
+    // Never a host name the certificate does not cover.
+    assert.notEqual(
+      (await page({ cookie: 'ecs-secure=1', host: 'elsewhere.example:8473' })).statusCode,
+      307,
+    );
+    // Never the API, whatever the client sends.
+    assert.notEqual(
+      (await page({ cookie: 'ecs-secure=1' }, '192.168.1.20', '/api/v1/capabilities')).statusCode,
+      307,
+    );
+    // Never a script or image fetch from an older page.
+    assert.notEqual(
+      (await page({ cookie: 'ecs-secure=1', 'sec-fetch-mode': 'no-cors' })).statusCode,
+      307,
+    );
+  } finally {
+    await server.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

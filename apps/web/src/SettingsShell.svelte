@@ -145,7 +145,7 @@
     {:else if appState.owner && active === 'activity'}
       <h1>Activity</h1>
       <Audit {client} {noted} />
-    {:else if active === 'browser'}<BrowserSettings />
+    {:else if active === 'browser'}<BrowserSettings secureAccess={appState.capabilities?.secureAccess} />
     {:else if active === 'updates'}<h1>Updates</h1>
       {#if desktopUpdates}{@render desktopUpdates()}{/if}
       {#if updates && appState.owner && appState.hasSession}<ServerUpdateSettings {updates} />{/if}

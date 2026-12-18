@@ -7,6 +7,7 @@ import {
   browserKind,
   installAdvice,
   runsInstalled,
+  secureSetup,
 } from '../src/lib/this-browser.js';
 
 const agents: Record<string, [BrowserKind, { userAgent: string; maxTouchPoints?: number }]> = {
@@ -104,14 +105,27 @@ test('a missing ability is explained by what would actually bring it back', () =
     abilityHelp('graphics.webgpu', { browser: 'edge', secure: true })?.text ?? '',
     /edge:\/\/flags/,
   );
+  // Safari's own flag name, not ours, so it can be found in the list.
   assert.match(
     abilityHelp('wasm.memory64', { browser: 'ios', secure: true })?.text ?? '',
-    /Feature Flags/,
+    /Feature Flags and turn on “WebAssembly Memory64”/,
   );
-  // Safari 26 has WebGPU on; there is no dependable switch to point at on older versions.
   assert.match(
-    abilityHelp('graphics.webgpu', { browser: 'ios', secure: true })?.text ?? '',
-    /Update/,
+    abilityHelp('wasm.relaxedSimd', { browser: 'safari', secure: true })?.text ?? '',
+    /“WebAssembly Relaxed SIMD”/,
+  );
+  assert.match(
+    abilityHelp('graphics.webgpu', { browser: 'safari', secure: true })?.text ?? '',
+    /“WebGPU”/,
+  );
+  // Safari has no switch for abilities WebKit never built.
+  for (const id of ['input.midi', 'input.hid', 'input.serial', 'input.keyboardLock'] as const)
+    assert.equal(abilityHelp(id, { browser: 'safari', secure: true })?.kind, 'elsewhere', id);
+  // Over http, threads and the floating window are about the address first.
+  assert.equal(abilityHelp('wasm.threads', { browser: 'safari', secure: false })?.kind, 'address');
+  assert.equal(
+    abilityHelp('screen.pictureInPicture', { browser: 'safari', secure: false })?.kind,
+    'address',
   );
   assert.equal(abilityHelp('input.hid', { browser: 'edge', secure: true }), null);
   assert.match(
@@ -132,4 +146,38 @@ test('every ability with help is a real ability, and wording exists for every br
         const help = abilityHelp(feature.id, { browser, secure });
         if (help) assert.ok(help.text.length > 20, `${feature.id} ${browser}`);
       }
+});
+
+test('secure setup points at the https port on the same host and stays quiet when secure', () => {
+  const access = {
+    port: 8443,
+    profilePath: '/setup/secure-access.mobileconfig',
+    certificatePath: '/setup/secure-access.cer',
+    fingerprint: 'AB:CD',
+  };
+  const location = {
+    protocol: 'http:',
+    hostname: 'studio.local',
+    pathname: '/ui/',
+    search: '',
+    hash: '#/settings',
+  };
+  const ios = secureSetup({ browser: 'ios', secure: false, access, location });
+  assert.equal(ios?.address, 'https://studio.local:8443/ui/#/settings');
+  assert.equal(ios?.profile, '/setup/secure-access.mobileconfig');
+  assert.equal(
+    secureSetup({ browser: 'chromium', secure: false, access, location })?.profile,
+    '/setup/secure-access.cer',
+  );
+  assert.equal(
+    secureSetup({
+      browser: 'safari',
+      secure: false,
+      access,
+      location: { ...location, hostname: 'fe80::1' },
+    })?.address,
+    'https://[fe80::1]:8443/ui/#/settings',
+  );
+  assert.equal(secureSetup({ browser: 'ios', secure: true, access, location }), null);
+  assert.equal(secureSetup({ browser: 'ios', secure: false, access: undefined, location }), null);
 });

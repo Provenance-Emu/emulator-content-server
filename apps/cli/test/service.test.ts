@@ -314,3 +314,16 @@ test('relative CHD decoder is rejected before any service registration is writte
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test('a service keeps its secure address choice', () => {
+  const base = spec('/home/me', '/data', 'linux');
+  assert.equal(
+    serveArguments(base).includes('--https-port'),
+    false,
+    'default: decided at start-up',
+  );
+  assert.equal(serveArguments(base).includes('--no-https'), false);
+  const chosen = serveArguments({ ...base, httpsPort: 9443 });
+  assert.equal(chosen[chosen.indexOf('--https-port') + 1], '9443');
+  assert.ok(serveArguments({ ...base, httpsPort: null }).includes('--no-https'));
+});
