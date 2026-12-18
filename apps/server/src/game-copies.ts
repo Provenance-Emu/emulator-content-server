@@ -1,11 +1,11 @@
 import { extname } from 'node:path';
-import { type Actor, DomainError } from '@ecs/domain';
+import { type Actor, DomainError, type ItemRecord, type SourceFileRecord } from '@ecs/domain';
 import { probeRoot } from '@ecs/storage';
 import type { FastifyInstance } from 'fastify';
 import { blobRoot, storedBlob } from './content.js';
 import type { ServerContext } from './context.js';
 import { assetDecision, itemDecision, jsonObject, requireActor, requireOwner } from './http.js';
-import { localSource, visibleSource } from './source-groups.js';
+import { localSource, sourceReader, visibleSource } from './source-groups.js';
 
 interface Copy {
   id: string;
@@ -19,6 +19,77 @@ interface Copy {
   grouped: boolean;
 }
 const extension = (name: string) => extname(name).slice(1).toLowerCase();
+
+/** A linked file as it is listed once any disk check is done: a disc set lists as one copy. */
+function settled(
+  source: SourceFileRecord,
+  members: SourceFileRecord[],
+  refresh: boolean,
+  checked: Pick<Copy, 'availability' | 'sizeBytes'>,
+): Pick<Copy, 'availability' | 'sizeBytes' | 'grouped'> {
+  let { availability, sizeBytes } = checked;
+  if (
+    source.groupError ||
+    (source.groupMembers?.length ?? 0) > members.length ||
+    (!refresh &&
+      availability === 'local' &&
+      members.some((member) => member.availability !== 'local'))
+  )
+    availability = 'offline';
+  const grouped = members.length > 1;
+  if (grouped)
+    sizeBytes += members
+      .filter((member) => member.id !== source.id)
+      .reduce((sum, member) => sum + member.size, 0);
+  return { availability, sizeBytes, grouped };
+}
+
+export interface LinkedCopy {
+  name: string;
+  grouped: boolean;
+  sizeBytes: number;
+}
+
+/**
+ * For each game, the first linked file that gameCopies(context, actor, id, false) lists as a
+ * local source copy, decided the same way but read for many games in a few queries, not several
+ * per game: a whole-library snapshot can hold thousands. A game without one is left out.
+ */
+export function localLinkedCopies(
+  context: ServerContext,
+  actor: Actor,
+  items: readonly ItemRecord[],
+): Map<string, LinkedCopy> {
+  const { catalog } = context;
+  const readable = sourceReader(context, actor);
+  const linked = catalog.gameSourceCopiesFor(items.map((item) => item.id));
+  const candidates = items.map((item) => ({
+    itemId: item.id,
+    sources: (linked.get(item.id) ?? []).filter(
+      (source) =>
+        source.systemId === item.systemIdentifier &&
+        readable(source) &&
+        extension(source.relativePath) !== '',
+    ),
+  }));
+  const groups = catalog.sourceGroupsFor(candidates.flatMap((candidate) => candidate.sources));
+  const copies = new Map<string, LinkedCopy>();
+  for (const { itemId, sources } of candidates)
+    for (const source of sources) {
+      const copy = settled(source, groups.get(source.id) ?? [source], false, {
+        availability: source.availability,
+        sizeBytes: source.size,
+      });
+      if (copy.availability !== 'local') continue;
+      copies.set(itemId, {
+        name: source.displayName,
+        grouped: copy.grouped,
+        sizeBytes: copy.sizeBytes,
+      });
+      break;
+    }
+  return copies;
+}
 
 function capabilities(input: unknown) {
   if (!Array.isArray(input) || input.length > 100)
@@ -126,29 +197,17 @@ export async function gameCopies(
         availability = error.code === 'source-evicted' ? 'evicted' : 'offline';
       }
     }
-    if (
-      source.groupError ||
-      (source.groupMembers?.length ?? 0) > members.length ||
-      (!refresh &&
-        availability === 'local' &&
-        members.some((member) => member.availability !== 'local'))
-    )
-      availability = 'offline';
-    const grouped = members.length > 1;
-    if (grouped)
-      sizeBytes += members
-        .filter((member) => member.id !== source.id)
-        .reduce((sum, member) => sum + member.size, 0);
+    const copy = settled(source, members, refresh, { availability, sizeBytes });
     results.push({
       id: source.id,
       kind: 'source',
       name: source.displayName,
       format,
-      sizeBytes,
-      contentPath: `/api/v1/sources/${source.id}/${grouped ? 'bundle' : 'content'}`,
-      availability,
+      sizeBytes: copy.sizeBytes,
+      contentPath: `/api/v1/sources/${source.id}/${copy.grouped ? 'bundle' : 'content'}`,
+      availability: copy.availability,
       medium,
-      grouped,
+      grouped: copy.grouped,
     });
   }
   return { systemId: item.systemIdentifier, items: results };

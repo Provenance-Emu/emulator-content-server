@@ -8,9 +8,14 @@ import { canSeeRoot, canSeeSource } from './content.js';
 import type { ServerContext } from './context.js';
 import { requireActor } from './http.js';
 
+function canRead(actor: Actor): boolean {
+  return actor.kind === 'user'
+    ? actor.scopes.includes('read')
+    : actor.capabilities.includes('read');
+}
+
 export function visibleSource(context: ServerContext, actor: Actor, id: string): SourceFileRecord {
-  if (actor.kind === 'user' ? !actor.scopes.includes('read') : !actor.capabilities.includes('read'))
-    throw new DomainError('forbidden', 403, 'Read permission is required');
+  if (!canRead(actor)) throw new DomainError('forbidden', 403, 'Read permission is required');
   const source = context.catalog.getSource(id);
   if (
     !source ||
@@ -19,6 +24,26 @@ export function visibleSource(context: ServerContext, actor: Actor, id: string):
   )
     throw new DomainError('not-found', 404, 'Source file not found');
   return source;
+}
+
+/**
+ * Whether visibleSource would hand this account each of many files already read, deciding each
+ * library's folders once rather than once per file.
+ */
+export function sourceReader(
+  context: ServerContext,
+  actor: Actor,
+): (source: SourceFileRecord) => boolean {
+  const libraries = new Map<string | null, boolean>();
+  return (source) => {
+    if (!canRead(actor)) return false;
+    let seen = libraries.get(source.libraryId);
+    if (seen === undefined) {
+      seen = canSeeRoot(actor, source.libraryId, context.catalog);
+      libraries.set(source.libraryId, seen);
+    }
+    return seen && canSeeSource(actor, source.libraryId, source.kind);
+  };
 }
 
 export async function localSource(context: ServerContext, actor: Actor, id: string) {

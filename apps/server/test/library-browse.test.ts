@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import test from 'node:test';
 import type { LightMyRequestResponse } from 'fastify';
 import { libraryFixture } from './library-fixture.js';
@@ -568,6 +570,169 @@ test('a saves snapshot lists the same files and parent games as paging', async (
     assert.deepEqual(snapshot.json().items, page.json().items);
     for (const entry of snapshot.json().items)
       assert.equal(entry.parentItem.id, entry.asset.itemId);
+  } finally {
+    await f.dispose();
+  }
+});
+
+test('a snapshot offers each game its linked local copy without reading copies game by game', async () => {
+  const f = await libraryFixture({ localTrust: false });
+  try {
+    const path = join(f.base, 'linked-root');
+    await mkdir(path);
+    const root = f.catalog.createContentRoot({
+      path,
+      label: 'Linked',
+      libraryId: f.library.id,
+      actorId: f.owner.id,
+    });
+    const nes = 'com.provenance.nes';
+    const games = Array.from({ length: 300 }, (_, i) =>
+      f.item(`Game ${i.toString().padStart(3, '0')}`),
+    );
+    // Every fifth game in turn: a local copy and a second one, an offline copy, a disc set, no
+    // copy, and a disc set with a missing disc. A few have a ROM of their own.
+    const files: {
+      relativePath: string;
+      availability: 'local' | 'offline';
+      groupAnchor?: string;
+      groupMembers?: string[];
+      game?: number;
+    }[] = [];
+    games.forEach((_, i) => {
+      if (i % 5 === 0)
+        files.push(
+          { relativePath: `game ${i}.nes`, availability: 'local', game: i },
+          { relativePath: `game ${i} (alt).nes`, availability: 'local', game: i },
+        );
+      if (i % 5 === 1)
+        files.push({ relativePath: `gone ${i}.nes`, availability: 'offline', game: i });
+      if (i % 5 === 2 || i % 5 === 4) {
+        const members = [`disc ${i}.cue`, `disc ${i}.bin`];
+        files.push(
+          { relativePath: members[0] ?? '', availability: 'local', groupMembers: members, game: i },
+          {
+            relativePath: members[1] ?? '',
+            availability: i % 5 === 4 ? 'offline' : 'local',
+            groupAnchor: members[0],
+          },
+        );
+      }
+    });
+    for (const file of files)
+      if (file.availability === 'local') await writeFile(join(path, file.relativePath), 'x');
+    f.catalog.applyInspection({
+      rootId: root.id,
+      actorId: f.owner.id,
+      online: true,
+      files: files.map((file) => ({
+        relativePath: file.relativePath,
+        displayName: file.relativePath,
+        kind: 'rom',
+        systemId: nes,
+        size: 1,
+        blocks: 1,
+        availability: file.availability,
+        groupAnchor: file.groupAnchor ?? null,
+        groupMembers: file.groupMembers,
+        groupError: null,
+      })),
+    });
+    const byPath = new Map(
+      f.catalog.listSources(root.id).map((source) => [source.relativePath, source]),
+    );
+    for (const file of files)
+      if (file.game !== undefined) {
+        const source = byPath.get(file.relativePath);
+        const game = games[file.game];
+        assert.ok(source && game, file.relativePath);
+        f.catalog.linkGameSource(source.id, game.id, f.owner.id);
+      }
+    for (const game of games.slice(0, 3)) f.asset(game.id, 'rom');
+
+    const perGame = { copies: 0, groups: 0, bulk: 0 };
+    const { catalog } = f;
+    const gameSourceCopies = catalog.gameSourceCopies.bind(catalog);
+    const sourceGroup = catalog.sourceGroup.bind(catalog);
+    const gameSourceCopiesFor = catalog.gameSourceCopiesFor.bind(catalog);
+    catalog.gameSourceCopies = (id) => {
+      perGame.copies++;
+      return gameSourceCopies(id);
+    };
+    catalog.sourceGroup = (id) => {
+      perGame.groups++;
+      return sourceGroup(id);
+    };
+    catalog.gameSourceCopiesFor = (ids) => {
+      perGame.bulk++;
+      return gameSourceCopiesFor(ids);
+    };
+    const snapshot = await f.app.inject({
+      url: `/api/v1/browse/snapshot?libraryId=${f.library.id}&includeRomDownload=true`,
+      headers: f.auth,
+    });
+    assert.equal(snapshot.statusCode, 200, snapshot.body);
+    assert.deepEqual(perGame, { copies: 0, groups: 0, bulk: 1 });
+    const entries = (
+      snapshot.json().items as {
+        entityType: string;
+        id: string;
+        romDownload?: { romFileCount: number; linkedSource?: unknown };
+      }[]
+    ).filter((entry) => entry.entityType === 'item');
+    assert.equal(entries.length, 300);
+
+    // Each game offers what its own copies list as its first local linked file.
+    let linked = 0;
+    let grouped = 0;
+    for (const entry of entries) {
+      const response = await f.app.inject({
+        url: `/api/v1/items/${entry.id}/rom-copies`,
+        headers: f.auth,
+      });
+      assert.equal(response.statusCode, 200, response.body);
+      const copy = (
+        response.json().items as {
+          kind: string;
+          availability: string;
+          name: string;
+          grouped: boolean;
+          sizeBytes: number;
+        }[]
+      ).find((candidate) => candidate.kind === 'source' && candidate.availability === 'local');
+      const expected =
+        entry.romDownload?.romFileCount === 0 && copy
+          ? {
+              filename: copy.name,
+              grouped: copy.grouped,
+              ...(copy.grouped ? {} : { sizeBytes: copy.sizeBytes }),
+            }
+          : undefined;
+      assert.deepEqual(entry.romDownload?.linkedSource, expected, entry.id);
+      if (expected) linked++;
+      if (expected?.grouped) grouped++;
+    }
+    // 60 games with two copies and 60 complete disc sets, less the two with a ROM of their own.
+    assert.equal(linked, 118);
+    assert.equal(grouped, 59);
+
+    // Pages answer the same, reading each page's copies at once too.
+    perGame.copies = 0;
+    perGame.groups = 0;
+    perGame.bulk = 0;
+    const paged: unknown[] = [];
+    let cursor: string | null = '';
+    while (cursor !== null) {
+      const page: LightMyRequestResponse = await f.app.inject({
+        url: `/api/v1/browse?libraryId=${f.library.id}&category=games&includeRomDownload=true&limit=100${cursor ? `&cursor=${cursor}` : ''}`,
+        headers: f.auth,
+      });
+      assert.equal(page.statusCode, 200, page.body);
+      paged.push(...page.json().items);
+      cursor = page.json().nextCursor;
+    }
+    assert.deepEqual(perGame, { copies: 0, groups: 0, bulk: 3 });
+    assert.deepEqual(snapshot.json().items, paged);
   } finally {
     await f.dispose();
   }

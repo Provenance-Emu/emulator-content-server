@@ -2156,17 +2156,38 @@ export class CatalogDatabase {
   sourceGroup(id: string): SourceFileRecord[] {
     const source = this.getSource(id);
     if (!source) throw new DomainError('not-found', 404, 'Source file not found');
-    if (!source.groupMembers?.length) return [source];
-    const rows = this.db
-      .prepare(
-        `SELECT s.*,r.library_id FROM live_source_files s JOIN content_roots r ON r.id=s.root_id WHERE s.root_id=? AND s.relative_path IN (SELECT value FROM json_each(?))`,
-      )
-      .all(source.rootId, JSON.stringify(source.groupMembers)) as SourceRow[];
-    const byPath = new Map(rows.map((row) => [row.relative_path, mapSource(row)]));
-    return source.groupMembers.flatMap((path) => {
-      const member = byPath.get(path);
-      return member ? [member] : [];
-    });
+    return this.sourceGroupsFor([source]).get(source.id) ?? [source];
+  }
+
+  /** Each file's disc set as sourceGroup reads it, for many files in one query. */
+  sourceGroupsFor(sources: readonly SourceFileRecord[]): Map<string, SourceFileRecord[]> {
+    const key = (rootId: string, path: string) => `${rootId}\0${path}`;
+    const wanted = new Map<string, [string, string]>();
+    for (const source of sources)
+      for (const path of source.groupMembers ?? [])
+        wanted.set(key(source.rootId, path), [source.rootId, path]);
+    const members = new Map<string, SourceFileRecord>();
+    if (wanted.size > 0)
+      for (const row of this.db
+        .prepare(
+          `SELECT s.*,r.library_id FROM json_each(?) j
+           JOIN live_source_files s ON s.root_id=json_extract(j.value,'$[0]')
+             AND s.relative_path=json_extract(j.value,'$[1]')
+           JOIN content_roots r ON r.id=s.root_id`,
+        )
+        .all(JSON.stringify([...wanted.values()])) as unknown as SourceRow[])
+        members.set(key(row.root_id, row.relative_path), mapSource(row));
+    return new Map(
+      sources.map((source) => [
+        source.id,
+        source.groupMembers?.length
+          ? source.groupMembers.flatMap((path) => {
+              const member = members.get(key(source.rootId, path));
+              return member ? [member] : [];
+            })
+          : [source],
+      ]),
+    );
   }
 
   markRootOffline(rootId: string): void {
@@ -2990,6 +3011,22 @@ export class CatalogDatabase {
         AND s.kind = 'rom' AND s.group_anchor IS NULL ORDER BY s.id`)
       .all(itemId) as SourceRow[];
     return rows.map(mapSource);
+  }
+
+  /** gameSourceCopies for many games in one query; a game with none maps to an empty list. */
+  gameSourceCopiesFor(itemIds: readonly string[]): Map<string, SourceFileRecord[]> {
+    const copies = new Map<string, SourceFileRecord[]>(itemIds.map((id) => [id, []]));
+    if (itemIds.length === 0) return copies;
+    const rows = this.db
+      .prepare(`SELECT s.*, r.library_id, ${sourceMatchColumns}, g.item_id AS linked_item_id
+      FROM game_source_copies g JOIN live_source_files s ON s.id = g.source_id
+      JOIN content_roots r ON r.id = s.root_id JOIN items i ON i.id = g.item_id
+      WHERE g.item_id IN (SELECT value FROM json_each(?)) AND i.deleted_at IS NULL
+        AND r.library_id = i.library_id AND s.kind = 'rom' AND s.group_anchor IS NULL
+      ORDER BY g.item_id, s.id`)
+      .all(JSON.stringify(itemIds)) as unknown as (SourceRow & { linked_item_id: string })[];
+    for (const row of rows) copies.get(row.linked_item_id)?.push(mapSource(row));
+    return copies;
   }
 
   linkGameSource(sourceId: string, itemId: string | null, actorId: string): void {

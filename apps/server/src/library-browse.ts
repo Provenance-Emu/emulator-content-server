@@ -6,7 +6,7 @@ import { decodeBrowseCursor, encodeBrowseCursor } from '@ecs/protocol';
 import { probeFile, probeRoot, resolveInside } from '@ecs/storage';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { ServerContext } from './context.js';
-import { gameCopies } from './game-copies.js';
+import { localLinkedCopies } from './game-copies.js';
 import {
   type AccessReader,
   assetDecision,
@@ -278,9 +278,6 @@ export function registerLibraryBrowse(
         rootMedia.set(id, medium);
         catalog.recordRootCheck({ rootId: id, availability: 'offline', medium });
       }
-      // A snapshot does not check each file, so a folder that is gone marks its files offline
-      // in one statement, and a later snapshot knows to check them again once it answers.
-      if (snapshot && !rootChecks.get(id)?.online) catalog.markRootOffline(id);
     });
     const sources = new Map<string, unknown>();
     await bounded(sourceRows, async ({ source }) => {
@@ -290,13 +287,15 @@ export function registerLibraryBrowse(
       let size = source.size;
       if (!check?.online) {
         availability = 'offline';
-        // A snapshot marked the whole folder offline above.
+        // A page keeps what it found for each file it lists. A snapshot is a read that can hold
+        // tens of thousands of files, so it writes nothing per file: the folder's check above is
+        // kept, and its files keep what their last scan found until the folder answers again.
         if (!snapshot)
           catalog.updateSourcePresence(source.id, { availability, size, blocks: source.blocks });
       } else if (root && (!snapshot || source.availability === 'offline')) {
-        // A page checks each of its files. A snapshot can hold tens of thousands, so it keeps
-        // what the last scan found inside a folder that answered just now, and checks only the
-        // files last seen offline: a folder that came back would otherwise list them offline.
+        // A page checks each of its files. Inside a folder that answered just now, a snapshot
+        // keeps what the last scan found, and checks only the files last seen offline (by a page,
+        // a download or a scan), which would otherwise stay listed offline once they are back.
         let full: string | null = null;
         try {
           full = await resolveInside(root.path, source.relativePath, { pinnedRoot: true });
@@ -339,84 +338,91 @@ export function registerLibraryBrowse(
     const access = cachedAccess(catalog, actor, [
       ...new Set(page.items.flatMap((row) => (row.entityType === 'source' ? [] : [row.item.id]))),
     ]);
+    // A game with no ROM file of its own offers a linked local copy instead, as its copies list
+    // it, read for every such game at once rather than game by game.
+    const linkedCopies = localLinkedCopies(
+      context,
+      actor,
+      page.items.flatMap((row) =>
+        row.entityType === 'item' &&
+        row.romDownload &&
+        row.romDownload.romFileCount === 0 &&
+        !row.romDownload.requiresSystemFiles
+          ? [row.item]
+          : [],
+      ),
+    );
     return {
-      items: await Promise.all(
-        page.items.map(async (row) => {
-          if (row.entityType === 'item') {
-            itemDecision(access, actor, row.item, 'read');
-            if (row.previewAsset) assetDecision(access, actor, row.item, row.previewAsset, 'read');
-            const summary = row.romDownload;
-            const linked =
-              summary && summary.romFileCount === 0 && !summary.requiresSystemFiles
-                ? (await gameCopies(context, actor, row.item.id, false)).items.find(
-                    (copy) => copy.kind === 'source' && copy.availability === 'local',
-                  )
-                : undefined;
-            return {
-              entityType: 'item',
-              id: row.item.id,
-              name: row.item.title,
-              libraryId: row.item.libraryId,
-              systemId: row.item.systemIdentifier,
-              item: row.item,
-              ...(row.previewAsset ? { previewAsset: row.previewAsset } : {}),
-              ...(summary
-                ? {
-                    romDownload: {
-                      ...summary,
-                      ...(linked
-                        ? {
-                            linkedSource: {
-                              filename: linked.name,
-                              grouped: linked.grouped,
-                              ...(linked.grouped ? {} : { sizeBytes: linked.sizeBytes }),
-                            },
-                          }
-                        : {}),
-                    },
-                  }
-                : {}),
-              canUpload: canWrite(access, actor, row.item),
-              canAdopt: false,
-              ...playFacts(row),
-            };
-          }
-          if (row.entityType === 'asset') {
-            assetDecision(access, actor, row.item, row.asset, 'read');
-            let canAdopt = false;
-            if (row.asset.conflictOf) {
-              try {
-                assetDecision(access, actor, row.item, row.asset, 'write');
-                canAdopt = true;
-              } catch (error) {
-                if (!(error instanceof DomainError)) throw error;
-              }
-            }
-            return {
-              entityType: 'asset',
-              id: row.asset.id,
-              name: row.asset.displayName,
-              libraryId: row.item.libraryId,
-              systemId: row.item.systemIdentifier,
-              asset: row.asset,
-              parentItem: row.item,
-              canUpload: canWrite(access, actor, row.item),
-              canAdopt,
-            };
-          }
+      items: page.items.map((row) => {
+        if (row.entityType === 'item') {
+          itemDecision(access, actor, row.item, 'read');
+          if (row.previewAsset) assetDecision(access, actor, row.item, row.previewAsset, 'read');
+          const summary = row.romDownload;
+          const linked = summary ? linkedCopies.get(row.item.id) : undefined;
           return {
-            entityType: 'source',
-            id: row.source.id,
-            name: row.source.title ?? row.source.displayName,
-            libraryId: row.source.libraryId,
-            systemId: row.source.systemId,
-            source: sources.get(row.source.id),
-            canUpload: false,
+            entityType: 'item',
+            id: row.item.id,
+            name: row.item.title,
+            libraryId: row.item.libraryId,
+            systemId: row.item.systemIdentifier,
+            item: row.item,
+            ...(row.previewAsset ? { previewAsset: row.previewAsset } : {}),
+            ...(summary
+              ? {
+                  romDownload: {
+                    ...summary,
+                    ...(linked
+                      ? {
+                          linkedSource: {
+                            filename: linked.name,
+                            grouped: linked.grouped,
+                            ...(linked.grouped ? {} : { sizeBytes: linked.sizeBytes }),
+                          },
+                        }
+                      : {}),
+                  },
+                }
+              : {}),
+            canUpload: canWrite(access, actor, row.item),
             canAdopt: false,
             ...playFacts(row),
           };
-        }),
-      ),
+        }
+        if (row.entityType === 'asset') {
+          assetDecision(access, actor, row.item, row.asset, 'read');
+          let canAdopt = false;
+          if (row.asset.conflictOf) {
+            try {
+              assetDecision(access, actor, row.item, row.asset, 'write');
+              canAdopt = true;
+            } catch (error) {
+              if (!(error instanceof DomainError)) throw error;
+            }
+          }
+          return {
+            entityType: 'asset',
+            id: row.asset.id,
+            name: row.asset.displayName,
+            libraryId: row.item.libraryId,
+            systemId: row.item.systemIdentifier,
+            asset: row.asset,
+            parentItem: row.item,
+            canUpload: canWrite(access, actor, row.item),
+            canAdopt,
+          };
+        }
+        return {
+          entityType: 'source',
+          id: row.source.id,
+          name: row.source.title ?? row.source.displayName,
+          libraryId: row.source.libraryId,
+          systemId: row.source.systemId,
+          source: sources.get(row.source.id),
+          canUpload: false,
+          canAdopt: false,
+          ...playFacts(row),
+        };
+      }),
       systemCounts: page.systemCounts,
       nextCursor: page.next ? encodeBrowseCursor(fingerprint, page.next) : null,
     };

@@ -659,8 +659,10 @@ test('a snapshot of 10,000 scanned files checks the folder once and no file', as
       ),
     );
     assert.ok(took < 10000, `snapshot took ${Math.round(took)} ms`);
-    // A folder that stops answering marks every file in it offline, and changes the version.
+    // A folder that stops answering lists every file in it offline, and changes the version,
+    // but the read writes nothing for its 10,000 files: only the folder's own check is kept.
     online = false;
+    const cursor = f.catalog.currentChangeCursor();
     const offline = await f.app.inject({
       url,
       headers: { 'if-none-match': String(first.headers.etag) },
@@ -673,6 +675,19 @@ test('a snapshot of 10,000 scanned files checks the folder once and no file', as
           (entry: { source: { availability: string } }) => entry.source.availability === 'offline',
         ),
     );
+    const changes = f.catalog.changes({
+      after: cursor,
+      limit: 20000,
+      libraryIds: [f.library.id],
+      includeSensitive: true,
+      itemId: null,
+    }).changes;
+    assert.deepEqual(
+      changes.map((change) => change.entityType),
+      ['content-root'],
+    );
+    assert.equal(f.catalog.getSource(snapshot.items[0].id)?.availability, 'local');
+    assert.equal(files, 0);
   } finally {
     await f.dispose();
   }
@@ -719,16 +734,22 @@ test('a snapshot lists files local again once their folder answers', async () =>
         .items.map((entry: { source: { availability: string } }) => entry.source.availability);
     online = false;
     assert.deepEqual(await availability(), ['offline', 'offline', 'offline']);
-    // The folder going away is kept, once, for the whole folder.
+    // The folder going away is kept, once, for the whole folder; its files keep their last scan.
     const stored = f.catalog
       .listContentRootSummaries({ actor: f.actor, libraryId: f.library.id })
       .find((row) => row.id === root.id);
     assert.equal(stored?.availability, 'offline');
     const ids = (await f.app.inject({ url })).json().items.map((entry: { id: string }) => entry.id);
-    for (const id of ids) assert.equal(f.catalog.getSource(id)?.availability, 'offline');
+    for (const id of ids) assert.equal(f.catalog.getSource(id)?.availability, 'local');
     assert.equal(files, 0);
-    // Back again: the files last seen offline are checked, shown local and kept local.
+    // Back again: listed local from the last scan, without checking each file.
     online = true;
+    assert.deepEqual(await availability(), ['local', 'local', 'local']);
+    assert.equal(files, 0);
+    // Files something else found gone (a download, a page, a scan) are checked once the folder
+    // answers, shown local and kept local, so later snapshots need not check them again.
+    f.catalog.markRootOffline(root.id);
+    for (const id of ids) assert.equal(f.catalog.getSource(id)?.availability, 'offline');
     assert.deepEqual(await availability(), ['local', 'local', 'local']);
     assert.equal(files, 3);
     for (const id of ids) assert.equal(f.catalog.getSource(id)?.availability, 'local');
