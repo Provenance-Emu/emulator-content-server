@@ -1,14 +1,22 @@
 import { createHash } from 'node:crypto';
 import { authorize } from '@ecs/auth';
 import type { BrowseRecord, BrowseSelection } from '@ecs/database';
-import { type Actor, DomainError, type ItemRecord } from '@ecs/domain';
+import {
+  type Actor,
+  type ContentRootRecord,
+  DomainError,
+  type ItemRecord,
+  type SourceFileRecord,
+} from '@ecs/domain';
 import { decodeBrowseCursor, encodeBrowseCursor } from '@ecs/protocol';
 import { probeFile, probeRoot, resolveInside } from '@ecs/storage';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { ServerContext } from './context.js';
-import { gameCopies } from './game-copies.js';
+import { linkedCandidateFiles, linkedCopyCandidates, pickLinkedCopies } from './game-copies.js';
 import {
+  type AccessReader,
   assetDecision,
+  cachedAccess,
   itemDecision,
   jsonObject,
   libraryDecision,
@@ -47,7 +55,7 @@ function actualOwner(actor: Actor): boolean {
     actor.kind === 'user' && actor.isOwner && !actor.localTrust && actor.scopes.includes('admin')
   );
 }
-function canWrite(catalog: ServerContext['catalog'], actor: Actor, item: ItemRecord): boolean {
+function canWrite(catalog: AccessReader, actor: Actor, item: ItemRecord): boolean {
   try {
     itemDecision(catalog, actor, item, 'write');
     libraryDecision(catalog, actor, item.libraryId, 'write');
@@ -94,8 +102,23 @@ export function registerLibraryBrowse(
       nextCursor: null,
     };
   });
-  const browse = async (request: FastifyRequest, find: boolean) => {
+  const browse = async (request: FastifyRequest, mode: 'page' | 'find' | 'snapshot') => {
+    const find = mode === 'find';
+    const snapshot = mode === 'snapshot';
+    // Who is asking comes first, so a request without credentials is a 401 whatever it asks.
     const actor = requireActor(request);
+    // A snapshot is the whole scope; a device filters, searches and sorts what it holds.
+    if (
+      snapshot &&
+      ['cursor', 'limit', 'played', 'search', 'sort', 'systemId', 'systemIds'].some(
+        (key) => (request.query as Record<string, unknown>)[key] !== undefined,
+      )
+    )
+      throw new DomainError(
+        'invalid-query',
+        400,
+        'A snapshot is the whole library: filter, search and sort it on the device',
+      );
     const libraryId = scope(request) ?? null;
     if (libraryId === null && !actualOwner(actor))
       throw new DomainError(
@@ -113,7 +136,7 @@ export function registerLibraryBrowse(
       !catalog.listBrowseLibraries(actor).some((library) => library.id === libraryId)
     )
       throw new DomainError('not-found', 404, 'Library is not available');
-    const category = query(request, 'category');
+    const category = query(request, 'category') ?? (snapshot ? 'games' : undefined);
     if (!category || !['games', 'saves', 'media', 'system_files'].includes(category))
       throw new DomainError('invalid-query', 400, 'Invalid category');
     const sort = query(request, 'sort') ?? 'name_asc';
@@ -191,6 +214,7 @@ export function registerLibraryBrowse(
       limit,
       includeRomDownload: includeRomDownload === 'true',
       ...(played ? { played: 'recent' as const } : {}),
+      ...(snapshot ? { all: true } : {}),
     };
     const fingerprint = createHash('sha256')
       .update(
@@ -229,8 +253,30 @@ export function registerLibraryBrowse(
     const sourceRows = page.items.filter(
       (row): row is Extract<BrowseRecord, { entityType: 'source' }> => row.entityType === 'source',
     );
+    // A game with no ROM file of its own offers a linked local copy instead, as its copies list
+    // it, read for every such game at once rather than game by game. Its candidates are read
+    // first, so the folders they live in are checked below with the listed files' folders.
+    const linkedCandidates = linkedCopyCandidates(
+      context,
+      actor,
+      page.items.flatMap((row) =>
+        row.entityType === 'item' &&
+        row.romDownload &&
+        row.romDownload.romFileCount === 0 &&
+        !row.romDownload.requiresSystemFiles
+          ? [row.item]
+          : [],
+      ),
+    );
+    const linkedFiles = linkedCandidateFiles(linkedCandidates);
+    // Each folder once, however many of its files are listed or linked.
     const roots = new Map(
-      sourceRows.map((row) => [row.source.rootId, catalog.getContentRoot(row.source.rootId)]),
+      [
+        ...new Set([
+          ...sourceRows.map((row) => row.source.rootId),
+          ...linkedFiles.map((source) => source.rootId),
+        ]),
+      ].map((id) => [id, catalog.getContentRoot(id)]),
     );
     const rootChecks = new Map<string, Awaited<ReturnType<typeof probeRoot>>>();
     const rootMedia = new Map<string, string | null>();
@@ -257,6 +303,30 @@ export function registerLibraryBrowse(
         catalog.recordRootCheck({ rootId: id, availability: 'offline', medium });
       }
     });
+    // A file in a folder that just answered, checked on disk and its record kept up to date.
+    const probeSource = async (
+      source: SourceFileRecord,
+      root: ContentRootRecord,
+      check: Awaited<ReturnType<typeof probeRoot>>,
+    ): Promise<Pick<SourceFileRecord, 'availability' | 'size' | 'blocks'>> => {
+      let full: string;
+      try {
+        full = await resolveInside(root.path, source.relativePath, { pinnedRoot: true });
+      } catch {
+        const gone = {
+          availability: 'offline' as const,
+          size: source.size,
+          blocks: source.blocks,
+        };
+        catalog.updateSourcePresence(source.id, gone);
+        return gone;
+      }
+      const live = await probes.file(full, check.medium, true);
+      catalog.updateSourcePresence(source.id, live);
+      return live;
+    };
+    // What each file checked here was found to be, for the linked copies below.
+    const checked = new Map<string, Pick<SourceFileRecord, 'availability' | 'size'>>();
     const sources = new Map<string, unknown>();
     await bounded(sourceRows, async ({ source }) => {
       const root = roots.get(source.rootId);
@@ -265,21 +335,17 @@ export function registerLibraryBrowse(
       let size = source.size;
       if (!check?.online) {
         availability = 'offline';
-        catalog.updateSourcePresence(source.id, { availability, size, blocks: source.blocks });
-      } else if (root) {
-        let full: string | null = null;
-        try {
-          full = await resolveInside(root.path, source.relativePath, { pinnedRoot: true });
-        } catch {
-          availability = 'offline';
+        // A page keeps what it found for each file it lists. A snapshot is a read that can hold
+        // tens of thousands of files, so it writes nothing per file: the folder's check above is
+        // kept, and its files keep what their last scan found until the folder answers again.
+        if (!snapshot)
           catalog.updateSourcePresence(source.id, { availability, size, blocks: source.blocks });
-        }
-        if (full) {
-          const live = await probes.file(full, check.medium, true);
-          availability = live.availability;
-          size = live.size;
-          catalog.updateSourcePresence(source.id, live);
-        }
+      } else if (root && (!snapshot || source.availability === 'offline')) {
+        // A page checks each of its files. Inside a folder that answered just now, a snapshot
+        // keeps what the last scan found, and checks only the files last seen offline (by a page,
+        // a download or a scan), which would otherwise stay listed offline once they are back.
+        ({ availability, size } = await probeSource(source, root, check));
+        checked.set(source.id, { availability, size });
       }
       sources.set(source.id, {
         id: source.id,
@@ -305,90 +371,131 @@ export function registerLibraryBrowse(
         contentPath: `/api/v1/sources/${source.id}/content`,
       });
     });
+    // Every row's access is decided as before, reading each membership and item grant once.
+    const access = cachedAccess(catalog, actor, [
+      ...new Set(page.items.flatMap((row) => (row.entityType === 'source' ? [] : [row.item.id]))),
+    ]);
+    // Inside a folder that answered just now, a linked file keeps what its last scan found, as a
+    // snapshot's listed files do, unless it was last seen offline: that one is checked, so a
+    // folder's copies come back with it. In a folder that did not answer, every copy is offline.
+    await bounded(
+      linkedFiles.filter(
+        (source) =>
+          source.availability === 'offline' &&
+          !checked.has(source.id) &&
+          rootChecks.get(source.rootId)?.online,
+      ),
+      async (source) => {
+        const root = roots.get(source.rootId);
+        const check = rootChecks.get(source.rootId);
+        if (root && check) checked.set(source.id, await probeSource(source, root, check));
+      },
+    );
+    const linkedCopies = pickLinkedCopies(linkedCandidates, (source) =>
+      rootChecks.get(source.rootId)?.online
+        ? (checked.get(source.id) ?? { availability: source.availability, size: source.size })
+        : { availability: 'offline', size: source.size },
+    );
     return {
-      items: await Promise.all(
-        page.items.map(async (row) => {
-          if (row.entityType === 'item') {
-            itemDecision(catalog, actor, row.item, 'read');
-            if (row.previewAsset) assetDecision(catalog, actor, row.item, row.previewAsset, 'read');
-            const summary = row.romDownload;
-            const linked =
-              summary && summary.romFileCount === 0 && !summary.requiresSystemFiles
-                ? (await gameCopies(context, actor, row.item.id, false)).items.find(
-                    (copy) => copy.kind === 'source' && copy.availability === 'local',
-                  )
-                : undefined;
-            return {
-              entityType: 'item',
-              id: row.item.id,
-              name: row.item.title,
-              libraryId: row.item.libraryId,
-              systemId: row.item.systemIdentifier,
-              item: row.item,
-              ...(row.previewAsset ? { previewAsset: row.previewAsset } : {}),
-              ...(summary
-                ? {
-                    romDownload: {
-                      ...summary,
-                      ...(linked
-                        ? {
-                            linkedSource: {
-                              filename: linked.name,
-                              grouped: linked.grouped,
-                              ...(linked.grouped ? {} : { sizeBytes: linked.sizeBytes }),
-                            },
-                          }
-                        : {}),
-                    },
-                  }
-                : {}),
-              canUpload: canWrite(catalog, actor, row.item),
-              canAdopt: false,
-              ...playFacts(row),
-            };
-          }
-          if (row.entityType === 'asset') {
-            assetDecision(catalog, actor, row.item, row.asset, 'read');
-            let canAdopt = false;
-            if (row.asset.conflictOf) {
-              try {
-                assetDecision(catalog, actor, row.item, row.asset, 'write');
-                canAdopt = true;
-              } catch (error) {
-                if (!(error instanceof DomainError)) throw error;
-              }
-            }
-            return {
-              entityType: 'asset',
-              id: row.asset.id,
-              name: row.asset.displayName,
-              libraryId: row.item.libraryId,
-              systemId: row.item.systemIdentifier,
-              asset: row.asset,
-              parentItem: row.item,
-              canUpload: canWrite(catalog, actor, row.item),
-              canAdopt,
-            };
-          }
+      items: page.items.map((row) => {
+        if (row.entityType === 'item') {
+          itemDecision(access, actor, row.item, 'read');
+          if (row.previewAsset) assetDecision(access, actor, row.item, row.previewAsset, 'read');
+          const summary = row.romDownload;
+          const linked = summary ? linkedCopies.get(row.item.id) : undefined;
           return {
-            entityType: 'source',
-            id: row.source.id,
-            name: row.source.title ?? row.source.displayName,
-            libraryId: row.source.libraryId,
-            systemId: row.source.systemId,
-            source: sources.get(row.source.id),
-            canUpload: false,
+            entityType: 'item',
+            id: row.item.id,
+            name: row.item.title,
+            libraryId: row.item.libraryId,
+            systemId: row.item.systemIdentifier,
+            item: row.item,
+            ...(row.previewAsset ? { previewAsset: row.previewAsset } : {}),
+            ...(summary
+              ? {
+                  romDownload: {
+                    ...summary,
+                    ...(linked
+                      ? {
+                          linkedSource: {
+                            filename: linked.name,
+                            grouped: linked.grouped,
+                            ...(linked.grouped ? {} : { sizeBytes: linked.sizeBytes }),
+                          },
+                        }
+                      : {}),
+                  },
+                }
+              : {}),
+            canUpload: canWrite(access, actor, row.item),
             canAdopt: false,
             ...playFacts(row),
           };
-        }),
-      ),
+        }
+        if (row.entityType === 'asset') {
+          assetDecision(access, actor, row.item, row.asset, 'read');
+          let canAdopt = false;
+          if (row.asset.conflictOf) {
+            try {
+              assetDecision(access, actor, row.item, row.asset, 'write');
+              canAdopt = true;
+            } catch (error) {
+              if (!(error instanceof DomainError)) throw error;
+            }
+          }
+          return {
+            entityType: 'asset',
+            id: row.asset.id,
+            name: row.asset.displayName,
+            libraryId: row.item.libraryId,
+            systemId: row.item.systemIdentifier,
+            asset: row.asset,
+            parentItem: row.item,
+            canUpload: canWrite(access, actor, row.item),
+            canAdopt,
+          };
+        }
+        return {
+          entityType: 'source',
+          id: row.source.id,
+          name: row.source.title ?? row.source.displayName,
+          libraryId: row.source.libraryId,
+          systemId: row.source.systemId,
+          source: sources.get(row.source.id),
+          canUpload: false,
+          canAdopt: false,
+          ...playFacts(row),
+        };
+      }),
       systemCounts: page.systemCounts,
       nextCursor: page.next ? encodeBrowseCursor(fingerprint, page.next) : null,
     };
   };
-  app.get('/api/v1/browse', (request) => browse(request, false));
-  app.get('/api/v1/browse/find', (request) => browse(request, true));
+  app.get('/api/v1/browse', (request) => browse(request, 'page'));
+  app.get('/api/v1/browse/find', (request) => browse(request, 'find'));
+  app.get('/api/v1/browse/snapshot', async (request, reply) => {
+    const { items, systemCounts } = await browse(request, 'snapshot');
+    const body = JSON.stringify({
+      libraryId: scope(request) ?? null,
+      category: query(request, 'category') ?? 'games',
+      itemCount: items.length,
+      systemCounts,
+      items,
+    });
+    // The version is the content itself, so any change to any row, or to what this account
+    // may see, gives a new one, and nothing else does. It names the JSON, not the bytes sent:
+    // the same version goes out as br, gzip or plain, so the ETag is weak.
+    const version = createHash('sha256').update(body).digest('hex').slice(0, 32);
+    const etag = `W/"${version}"`;
+    reply
+      .header('etag', etag)
+      .header('cache-control', 'private, no-cache')
+      .header('vary', 'accept-encoding');
+    if (notModified(request.headers['if-none-match'], etag)) return reply.code(304).send();
+    return reply
+      .type('application/json; charset=utf-8')
+      .send(`{"version":"${version}",${body.slice(1)}`);
+  });
   app.post('/api/v1/plays', async (request, reply) => {
     const actor = requireActor(request);
     if (actor.kind !== 'user')
@@ -462,6 +569,16 @@ export function registerLibraryBrowse(
       releaseRoots();
     }
   });
+}
+
+/** If-None-Match names this ETag, or any. Tags compare weakly, by their value, as RFC 9110 asks. */
+export function notModified(header: string | string[] | undefined, etag: string): boolean {
+  if (!header) return false;
+  const opaque = (tag: string) => tag.trim().replace(/^W\//, '');
+  return (Array.isArray(header) ? header.join(',') : header)
+    .split(',')
+    .map(opaque)
+    .some((tag) => tag === '*' || tag === opaque(etag));
 }
 
 /** What is known of this account's time with a game: when it last played, and counts an app kept. */

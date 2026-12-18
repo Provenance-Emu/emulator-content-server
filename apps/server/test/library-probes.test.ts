@@ -605,3 +605,268 @@ test('unavailable or replaced roots retain cached media without probing replacem
     await f.dispose();
   }
 });
+
+test('a snapshot of 10,000 scanned files checks the folder once and no file', async () => {
+  let files = 0;
+  let roots = 0;
+  let online = true;
+  const f = await harness({
+    root: async () => {
+      roots++;
+      return { online, medium: 'internal' };
+    },
+    file: async () => {
+      files++;
+      return { availability: 'local', size: 1, blocks: 1 };
+    },
+  });
+  try {
+    const path = join(f.base, 'snapshot-root');
+    await mkdir(path);
+    const root = f.catalog.createContentRoot({
+      path,
+      label: 'Root',
+      libraryId: f.library.id,
+      actorId: f.owner.id,
+    });
+    f.catalog.applyInspection({
+      rootId: root.id,
+      actorId: f.owner.id,
+      online: true,
+      files: Array.from({ length: 10000 }, (_, i) => ({
+        relativePath: `${i}`,
+        displayName: `${i.toString().padStart(5, '0')}`,
+        kind: 'rom',
+        systemId: null,
+        size: 1,
+        blocks: 1,
+        availability: 'local',
+      })),
+    });
+    const url = `/api/v1/browse/snapshot?libraryId=${f.library.id}`;
+    const started = performance.now();
+    const first = await f.app.inject({ url });
+    const took = performance.now() - started;
+    assert.equal(first.statusCode, 200, first.body);
+    const snapshot = first.json();
+    assert.equal(snapshot.itemCount, 10000);
+    assert.equal(files, 0);
+    assert.equal(roots, 1);
+    assert.equal(first.body.includes(path), false);
+    assert.ok(
+      snapshot.items.every(
+        (entry: { source: { availability: string } }) => entry.source.availability === 'local',
+      ),
+    );
+    assert.ok(took < 10000, `snapshot took ${Math.round(took)} ms`);
+    // A folder that stops answering lists every file in it offline, and changes the version,
+    // but the read writes nothing for its 10,000 files: only the folder's own check is kept.
+    online = false;
+    const cursor = f.catalog.currentChangeCursor();
+    const offline = await f.app.inject({
+      url,
+      headers: { 'if-none-match': String(first.headers.etag) },
+    });
+    assert.equal(offline.statusCode, 200);
+    assert.ok(
+      offline
+        .json()
+        .items.every(
+          (entry: { source: { availability: string } }) => entry.source.availability === 'offline',
+        ),
+    );
+    const changes = f.catalog.changes({
+      after: cursor,
+      limit: 20000,
+      libraryIds: [f.library.id],
+      includeSensitive: true,
+      itemId: null,
+    }).changes;
+    assert.deepEqual(
+      changes.map((change) => change.entityType),
+      ['content-root'],
+    );
+    assert.equal(f.catalog.getSource(snapshot.items[0].id)?.availability, 'local');
+    assert.equal(files, 0);
+  } finally {
+    await f.dispose();
+  }
+});
+
+test('a snapshot lists files local again once their folder answers', async () => {
+  let files = 0;
+  let online = true;
+  const f = await harness({
+    root: async () => ({ online, medium: 'internal' }),
+    file: async () => {
+      files++;
+      return { availability: 'local', size: 1, blocks: 1 };
+    },
+  });
+  try {
+    const path = join(f.base, 'returning-root');
+    await mkdir(path);
+    for (const name of ['a', 'b', 'c']) await writeFile(join(path, name), 'x');
+    const root = f.catalog.createContentRoot({
+      path,
+      label: 'Root',
+      libraryId: f.library.id,
+      actorId: f.owner.id,
+    });
+    f.catalog.applyInspection({
+      rootId: root.id,
+      actorId: f.owner.id,
+      online: true,
+      files: ['a', 'b', 'c'].map((name) => ({
+        relativePath: name,
+        displayName: name,
+        kind: 'rom' as const,
+        systemId: null,
+        size: 1,
+        blocks: 1,
+        availability: 'local' as const,
+      })),
+    });
+    const url = `/api/v1/browse/snapshot?libraryId=${f.library.id}`;
+    const availability = async () =>
+      (await f.app.inject({ url }))
+        .json()
+        .items.map((entry: { source: { availability: string } }) => entry.source.availability);
+    online = false;
+    assert.deepEqual(await availability(), ['offline', 'offline', 'offline']);
+    // The folder going away is kept, once, for the whole folder; its files keep their last scan.
+    const stored = f.catalog
+      .listContentRootSummaries({ actor: f.actor, libraryId: f.library.id })
+      .find((row) => row.id === root.id);
+    assert.equal(stored?.availability, 'offline');
+    const ids = (await f.app.inject({ url })).json().items.map((entry: { id: string }) => entry.id);
+    for (const id of ids) assert.equal(f.catalog.getSource(id)?.availability, 'local');
+    assert.equal(files, 0);
+    // Back again: listed local from the last scan, without checking each file.
+    online = true;
+    assert.deepEqual(await availability(), ['local', 'local', 'local']);
+    assert.equal(files, 0);
+    // Files something else found gone (a download, a page, a scan) are checked once the folder
+    // answers, shown local and kept local, so later snapshots need not check them again.
+    f.catalog.markRootOffline(root.id);
+    for (const id of ids) assert.equal(f.catalog.getSource(id)?.availability, 'offline');
+    assert.deepEqual(await availability(), ['local', 'local', 'local']);
+    assert.equal(files, 3);
+    for (const id of ids) assert.equal(f.catalog.getSource(id)?.availability, 'local');
+    assert.deepEqual(await availability(), ['local', 'local', 'local']);
+    assert.equal(files, 3);
+  } finally {
+    await f.dispose();
+  }
+});
+
+test('a snapshot stops offering linked copies whose folder is offline, and offers them again', async () => {
+  let files = 0;
+  let roots = 0;
+  let online = true;
+  const f = await harness({
+    root: async () => {
+      roots++;
+      return { online, medium: 'internal' };
+    },
+    file: async () => {
+      files++;
+      return { availability: 'local', size: 1, blocks: 1 };
+    },
+  });
+  try {
+    // A folder holding only files linked to games: none of them is listed as a row of its own.
+    const path = join(f.base, 'linked-only');
+    await mkdir(path);
+    const root = f.catalog.createContentRoot({
+      path,
+      label: 'Linked',
+      libraryId: f.library.id,
+      actorId: f.owner.id,
+    });
+    const single = f.item('Single');
+    const discs = f.item('Discs');
+    for (const name of ['single.nes', 'discs.cue', 'discs.bin'])
+      await writeFile(join(path, name), 'x');
+    f.catalog.applyInspection({
+      rootId: root.id,
+      actorId: f.owner.id,
+      online: true,
+      files: [
+        { relativePath: 'single.nes' },
+        { relativePath: 'discs.cue', groupMembers: ['discs.cue', 'discs.bin'] },
+        { relativePath: 'discs.bin', groupAnchor: 'discs.cue' },
+      ].map((file) => ({
+        displayName: file.relativePath,
+        kind: 'rom' as const,
+        systemId: 'com.provenance.nes',
+        size: 1,
+        blocks: 1,
+        availability: 'local' as const,
+        groupAnchor: null,
+        groupError: null,
+        ...file,
+      })),
+    });
+    const byPath = new Map(f.catalog.listSources(root.id).map((s) => [s.relativePath, s]));
+    f.catalog.linkGameSource(byPath.get('single.nes')?.id ?? '', single.id, f.owner.id);
+    f.catalog.linkGameSource(byPath.get('discs.cue')?.id ?? '', discs.id, f.owner.id);
+
+    const url = `/api/v1/browse/snapshot?libraryId=${f.library.id}&includeRomDownload=true`;
+    const read = async () => {
+      const response = await f.app.inject({ url });
+      assert.equal(response.statusCode, 200, response.body);
+      const items = response.json().items as {
+        entityType: string;
+        id: string;
+        romDownload?: { linkedSource?: { filename: string } };
+      }[];
+      assert.ok(items.every((entry) => entry.entityType === 'item'));
+      return {
+        etag: response.headers.etag,
+        linked: Object.fromEntries(
+          items.map((entry) => [entry.id, entry.romDownload?.linkedSource?.filename ?? null]),
+        ),
+      };
+    };
+    const offered = { [single.id]: 'single.nes', [discs.id]: 'discs.cue' };
+    const first = await read();
+    assert.deepEqual(first.linked, offered);
+    assert.equal(roots, 1, 'the linked files’ folder is checked once');
+    assert.equal(files, 0);
+
+    // The folder goes away after its last scan: its copies are no longer offered.
+    online = false;
+    const away = await read();
+    assert.deepEqual(away.linked, { [single.id]: null, [discs.id]: null });
+    assert.notEqual(away.etag, first.etag);
+    assert.equal(files, 0);
+    const stored = f.catalog
+      .listContentRootSummaries({ actor: f.actor, libraryId: f.library.id })
+      .find((row) => row.id === root.id);
+    assert.equal(stored?.availability, 'offline');
+
+    // Back, with its last scan still local: offered again without checking each file.
+    online = true;
+    assert.deepEqual(await read(), first);
+    assert.equal(files, 0);
+
+    // Back after something marked its files offline: each is checked once and kept local.
+    online = false;
+    f.catalog.markRootOffline(root.id);
+    assert.deepEqual((await read()).linked, away.linked);
+    online = true;
+    assert.deepEqual(await read(), first);
+    assert.equal(files, 3);
+    for (const source of f.catalog.listSources(root.id))
+      assert.equal(source.availability, 'local', source.relativePath);
+    const revalidated = await f.app.inject({
+      url,
+      headers: { 'if-none-match': first.etag ?? '' },
+    });
+    assert.equal(revalidated.statusCode, 304);
+    assert.equal(files, 3);
+  } finally {
+    await f.dispose();
+  }
+});

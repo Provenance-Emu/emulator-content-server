@@ -29,6 +29,8 @@ export interface BrowseSelection {
   includeRomDownload?: boolean;
   /** Only what this account has played, most recent first. One page, no cursor. */
   played?: 'recent';
+  /** Every row in one page, for a whole-library snapshot. `limit` and `position` do not apply. */
+  all?: boolean;
 }
 /** Plays kept for an account. Older ones fall off as new games are played. */
 export const PLAY_HISTORY_LIMIT = 200;
@@ -78,7 +80,7 @@ export interface ContentRootSummaryRecord extends ContentRootRecord {
 // SQL owns selection and pagination. Only the selected page is hydrated into domain records.
 
 function projectionFor(input: BrowseSelection): { projection: string; params: SQLInputValue[] } {
-  if (!Number.isSafeInteger(input.limit) || input.limit < 1 || input.limit > 100)
+  if (!input.all && (!Number.isSafeInteger(input.limit) || input.limit < 1 || input.limit > 100))
     throw new DomainError('invalid-query', 400, 'Browse limit must be between 1 and 100');
   const actor = input.actor;
   const guest = actor.kind === 'guest';
@@ -201,6 +203,33 @@ export function browseSystemCounts(
     .all(...params) as { systemId: string; count: number }[];
   return rows.map((row) => ({ systemId: row.systemId, count: row.count }));
 }
+// One account's history, keyed the way rows are listed: a file played before it was joined to a
+// game counts for that game. Takes the user id twice.
+const playedSql = `SELECT entity_type, entity_id AS id, played_at, play_count, seconds_played
+    FROM play_history WHERE user_id = ?
+    UNION ALL
+    SELECT 'item', g.item_id, p.played_at, p.play_count, p.seconds_played FROM play_history p
+    JOIN game_source_copies g ON g.source_id = p.entity_id
+    WHERE p.user_id = ? AND p.entity_type = 'source'`;
+
+/** Everything one account's history knows, by `entityType` and id, for hydrating many rows at once. */
+export function browsePlays(
+  db: DatabaseSync,
+  userId: string,
+): Map<string, { played_at: string; play_count: number | null; seconds_played: number | null }> {
+  const rows = db
+    .prepare(`SELECT entity_type, id, MAX(played_at) AS played_at, MAX(play_count) AS play_count,
+      MAX(seconds_played) AS seconds_played FROM (${playedSql}) GROUP BY entity_type, id`)
+    .all(userId, userId) as Array<{
+    entity_type: string;
+    id: string;
+    played_at: string;
+    play_count: number | null;
+    seconds_played: number | null;
+  }>;
+  return new Map(rows.map(({ entity_type, id, ...facts }) => [`${entity_type}:${id}`, facts]));
+}
+
 export function browseKeys(
   db: DatabaseSync,
   input: BrowseSelection,
@@ -215,16 +244,9 @@ export function browseKeys(
   const { projection, params } = projectionFor(input);
   if (input.played) {
     // The same projection as any page decides what may be listed; the history only orders it.
-    // A file played before it was joined to a game counts for that game.
     const user = input.actor.kind === 'user' ? input.actor.userId : null;
     return db
-      .prepare(`${projection}, played AS (
-        SELECT entity_type, entity_id AS id, played_at, play_count, seconds_played
-        FROM play_history WHERE user_id = ?
-        UNION ALL
-        SELECT 'item', g.item_id, p.played_at, p.play_count, p.seconds_played FROM play_history p
-        JOIN game_source_copies g ON g.source_id = p.entity_id
-        WHERE p.user_id = ? AND p.entity_type = 'source')
+      .prepare(`${projection}, played AS (${playedSql})
       SELECT e.entity_type, e.id, e.preview_id, MAX(p.played_at) AS played_at,
         MAX(p.play_count) AS play_count, MAX(p.seconds_played) AS seconds_played
       FROM played p JOIN eligible e ON e.entity_type = p.entity_type AND e.id = p.id
@@ -243,7 +265,7 @@ export function browseKeys(
   const direction = input.sort === 'name_desc' ? 'DESC' : 'ASC';
   const comparison = input.sort === 'name_desc' ? '<' : '>';
   let after = '';
-  if (input.position) {
+  if (input.position && !input.all) {
     const anchor = db
       .prepare(`${projection} SELECT folded_name FROM eligible WHERE entity_type = ? AND id = ?`)
       .get(...params, input.position.entityType, input.position.id) as
@@ -254,14 +276,17 @@ export function browseKeys(
     after = `WHERE (folded_name, entity_type, id) ${comparison} (?, ?, ?)`;
     params.push(anchor.folded_name, input.position.entityType, input.position.id);
   }
-  return db
-    .prepare(`${projection} SELECT entity_type, id, preview_id FROM eligible ${after}
+  return (
+    db
+      .prepare(`${projection} SELECT entity_type, id, preview_id FROM eligible ${after}
     ORDER BY folded_name ${direction}, entity_type ${direction}, id ${direction} LIMIT ?`)
-    .all(...params, input.limit + 1) as Array<{
-    entity_type: BrowsePosition['entityType'];
-    id: string;
-    preview_id: string | null;
-  }>;
+      // SQLite reads a negative limit as no limit.
+      .all(...params, input.all ? -1 : input.limit + 1) as Array<{
+      entity_type: BrowsePosition['entityType'];
+      id: string;
+      preview_id: string | null;
+    }>
+  );
 }
 
 export function browseRomDownloads(

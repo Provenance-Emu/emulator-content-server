@@ -23,6 +23,7 @@ import {
   type BrowsePosition,
   type BrowseSelection,
   browseKeys,
+  browsePlays,
   browseRomDownloads,
   browseSystemCounts,
   type ContentRootSummaryRecord,
@@ -740,10 +741,15 @@ export class CatalogDatabase {
     next: BrowsePosition | null;
     systemCounts: { systemId: string; count: number }[];
   } {
-    return this.transaction(() => {
+    // Browsing only reads, so it holds no write lock: a snapshot rebuilt on each revalidation
+    // would otherwise keep scans and uploads waiting. One read transaction still gives every
+    // query here the same view of the library.
+    return this.readTransaction(() => {
       const keys = browseKeys(this.db, input);
-      const more = !input.played && keys.length > input.limit;
-      const selected = keys.slice(0, input.limit);
+      const more = !input.played && !input.all && keys.length > input.limit;
+      const selected = input.all ? keys : keys.slice(0, input.limit);
+      // A whole-library snapshot reads its rows in a few set queries, not one per row.
+      const bulk = input.all ? this.browseRows(selected) : null;
       const downloads = input.includeRomDownload
         ? browseRomDownloads(
             this.db,
@@ -751,17 +757,25 @@ export class CatalogDatabase {
             selected.filter((key) => key.entity_type === 'item').map((key) => key.id),
           )
         : undefined;
-      const preferences =
-        input.category === 'games' && input.actor.kind === 'user'
-          ? this.db.prepare(
-              'SELECT favorite,rating FROM cloud_game_preferences WHERE user_id=? AND entity_type=? AND entity_id=?',
-            )
-          : null;
+      const user = input.actor.kind === 'user' ? input.actor.userId : null;
+      const games = input.category === 'games' && user !== null;
+      const preferences = new Map<string, { favorite: number | null; rating: number | null }>();
+      if (games && selected.length > 0)
+        for (const row of this.db
+          .prepare(`SELECT entity_type, entity_id, favorite, rating FROM cloud_game_preferences
+            WHERE user_id = ? AND entity_id IN (SELECT value FROM json_each(?))`)
+          .all(user, JSON.stringify(selected.map((key) => key.id))) as Array<{
+          entity_type: string;
+          entity_id: string;
+          favorite: number | null;
+          rating: number | null;
+        }>)
+          preferences.set(`${row.entity_type}:${row.entity_id}`, row);
+      // A page of played games carries its history already. A snapshot carries this account's
+      // history on every row, so a play changes its version like any other change.
+      const plays = games && input.all && !input.played ? browsePlays(this.db, user) : null;
       const items: PlayedRecord[] = selected.map((key) => {
-        const preference =
-          input.actor.kind === 'user'
-            ? preferences?.get(input.actor.userId, key.entity_type, key.id)
-            : undefined;
+        const preference = preferences.get(`${key.entity_type}:${key.id}`);
         const personal = {
           ...(typeof preference?.favorite === 'number'
             ? { isFavorite: Boolean(preference.favorite) }
@@ -770,35 +784,40 @@ export class CatalogDatabase {
             ? { rating: preference.rating }
             : {}),
         };
-        const played = key.played_at
+        const history = key.played_at ? key : plays?.get(`${key.entity_type}:${key.id}`);
+        const played = history?.played_at
           ? {
-              playedAt: key.played_at,
-              ...(typeof key.play_count === 'number' ? { playCount: key.play_count } : {}),
-              ...(typeof key.seconds_played === 'number'
-                ? { secondsPlayed: key.seconds_played }
+              playedAt: history.played_at,
+              ...(typeof history.play_count === 'number' ? { playCount: history.play_count } : {}),
+              ...(typeof history.seconds_played === 'number'
+                ? { secondsPlayed: history.seconds_played }
                 : {}),
             }
           : {};
         if (key.entity_type === 'item') {
-          const item = this.getItem(key.id);
+          const item = bulk ? (bulk.items.get(key.id) ?? null) : this.getItem(key.id);
           if (!item) throw new DomainError('not-found', 404, 'Item not found');
           return {
             entityType: 'item',
             item,
-            previewAsset: key.preview_id ? this.getAsset(key.preview_id) : null,
+            previewAsset: key.preview_id
+              ? bulk
+                ? (bulk.assets.get(key.preview_id) ?? null)
+                : this.getAsset(key.preview_id)
+              : null,
             ...(downloads ? { romDownload: downloads.get(item.id) } : {}),
             ...personal,
             ...played,
           };
         }
         if (key.entity_type === 'source') {
-          const source = this.getSource(key.id);
+          const source = bulk ? (bulk.sources.get(key.id) ?? null) : this.getSource(key.id);
           if (!source) throw new DomainError('not-found', 404, 'Source not found');
           return { entityType: 'source', source, ...personal, ...played };
         }
-        const asset = this.getAsset(key.id);
+        const asset = bulk ? (bulk.assets.get(key.id) ?? null) : this.getAsset(key.id);
         if (!asset) throw new DomainError('not-found', 404, 'Asset not found');
-        const item = this.getItem(asset.itemId);
+        const item = bulk ? (bulk.items.get(asset.itemId) ?? null) : this.getItem(asset.itemId);
         if (!item) throw new DomainError('not-found', 404, 'Item not found');
         return { entityType: 'asset', asset, item };
       });
@@ -809,6 +828,58 @@ export class CatalogDatabase {
         next: more && last ? { entityType: last.entity_type, id: last.id } : null,
       };
     });
+  }
+
+  /** The records behind many browse keys at once, with the games that listed files belong to. */
+  private browseRows(keys: { entity_type: string; id: string; preview_id: string | null }[]) {
+    const ids = (type: string) =>
+      keys.filter((key) => key.entity_type === type).map((key) => key.id);
+    const sources = new Map<string, SourceFileRecord>();
+    for (const row of this.db
+      .prepare(`SELECT s.*, r.library_id, ${sourceMatchColumns}
+        FROM live_source_files s JOIN content_roots r ON r.id = s.root_id
+        WHERE s.id IN (SELECT value FROM json_each(?))`)
+      .all(JSON.stringify(ids('source'))) as unknown as SourceRow[])
+      sources.set(row.id, mapSource(row));
+    const assets = new Map<string, AssetRecord>();
+    for (const row of this.db
+      .prepare(
+        'SELECT * FROM assets WHERE deleted_at IS NULL AND id IN (SELECT value FROM json_each(?))',
+      )
+      .all(
+        JSON.stringify(
+          ids('asset').concat(keys.flatMap((key) => (key.preview_id ? [key.preview_id] : []))),
+        ),
+      ) as unknown as AssetRow[])
+      assets.set(row.id, mapAsset(row));
+    // Listed games, and the game each listed file (asset) belongs to.
+    const itemIds = new Set(ids('item'));
+    for (const id of ids('asset')) {
+      const asset = assets.get(id);
+      if (asset) itemIds.add(asset.itemId);
+    }
+    const items = new Map<string, ItemRecord>();
+    for (const row of this.db
+      .prepare('SELECT * FROM items WHERE id IN (SELECT value FROM json_each(?))')
+      .all(JSON.stringify([...itemIds])) as unknown as ItemRow[])
+      items.set(row.id, mapItem(row));
+    return { sources, items, assets };
+  }
+
+  /** One account's grants on many items at once; an item with none maps to an empty list. */
+  itemPermissionsFor(userId: string, itemIds: readonly string[]): Map<string, ItemPermission[]> {
+    const permissions = new Map<string, ItemPermission[]>(itemIds.map((id) => [id, []]));
+    if (itemIds.length === 0) return permissions;
+    for (const row of this.db
+      .prepare(
+        'SELECT item_id, permission FROM item_acl WHERE user_id = ? AND item_id IN (SELECT value FROM json_each(?))',
+      )
+      .all(userId, JSON.stringify([...new Set(itemIds)])) as Array<{
+      item_id: string;
+      permission: ItemPermission;
+    }>)
+      permissions.get(row.item_id)?.push(row.permission);
+    return permissions;
   }
 
   listContentRootSummaries(filter: RootSummaryFilter): ContentRootSummaryRecord[] {
@@ -2088,17 +2159,38 @@ export class CatalogDatabase {
   sourceGroup(id: string): SourceFileRecord[] {
     const source = this.getSource(id);
     if (!source) throw new DomainError('not-found', 404, 'Source file not found');
-    if (!source.groupMembers?.length) return [source];
-    const rows = this.db
-      .prepare(
-        `SELECT s.*,r.library_id FROM live_source_files s JOIN content_roots r ON r.id=s.root_id WHERE s.root_id=? AND s.relative_path IN (SELECT value FROM json_each(?))`,
-      )
-      .all(source.rootId, JSON.stringify(source.groupMembers)) as SourceRow[];
-    const byPath = new Map(rows.map((row) => [row.relative_path, mapSource(row)]));
-    return source.groupMembers.flatMap((path) => {
-      const member = byPath.get(path);
-      return member ? [member] : [];
-    });
+    return this.sourceGroupsFor([source]).get(source.id) ?? [source];
+  }
+
+  /** Each file's disc set as sourceGroup reads it, for many files in one query. */
+  sourceGroupsFor(sources: readonly SourceFileRecord[]): Map<string, SourceFileRecord[]> {
+    const key = (rootId: string, path: string) => `${rootId}\0${path}`;
+    const wanted = new Map<string, [string, string]>();
+    for (const source of sources)
+      for (const path of source.groupMembers ?? [])
+        wanted.set(key(source.rootId, path), [source.rootId, path]);
+    const members = new Map<string, SourceFileRecord>();
+    if (wanted.size > 0)
+      for (const row of this.db
+        .prepare(
+          `SELECT s.*,r.library_id FROM json_each(?) j
+           JOIN live_source_files s ON s.root_id=json_extract(j.value,'$[0]')
+             AND s.relative_path=json_extract(j.value,'$[1]')
+           JOIN content_roots r ON r.id=s.root_id`,
+        )
+        .all(JSON.stringify([...wanted.values()])) as unknown as SourceRow[])
+        members.set(key(row.root_id, row.relative_path), mapSource(row));
+    return new Map(
+      sources.map((source) => [
+        source.id,
+        source.groupMembers?.length
+          ? source.groupMembers.flatMap((path) => {
+              const member = members.get(key(source.rootId, path));
+              return member ? [member] : [];
+            })
+          : [source],
+      ]),
+    );
   }
 
   markRootOffline(rootId: string): void {
@@ -2924,6 +3016,22 @@ export class CatalogDatabase {
     return rows.map(mapSource);
   }
 
+  /** gameSourceCopies for many games in one query; a game with none maps to an empty list. */
+  gameSourceCopiesFor(itemIds: readonly string[]): Map<string, SourceFileRecord[]> {
+    const copies = new Map<string, SourceFileRecord[]>(itemIds.map((id) => [id, []]));
+    if (itemIds.length === 0) return copies;
+    const rows = this.db
+      .prepare(`SELECT s.*, r.library_id, ${sourceMatchColumns}, g.item_id AS linked_item_id
+      FROM game_source_copies g JOIN live_source_files s ON s.id = g.source_id
+      JOIN content_roots r ON r.id = s.root_id JOIN items i ON i.id = g.item_id
+      WHERE g.item_id IN (SELECT value FROM json_each(?)) AND i.deleted_at IS NULL
+        AND r.library_id = i.library_id AND s.kind = 'rom' AND s.group_anchor IS NULL
+      ORDER BY g.item_id, s.id`)
+      .all(JSON.stringify(itemIds)) as unknown as (SourceRow & { linked_item_id: string })[];
+    for (const row of rows) copies.get(row.linked_item_id)?.push(mapSource(row));
+    return copies;
+  }
+
   linkGameSource(sourceId: string, itemId: string | null, actorId: string): void {
     this.transaction(() => {
       const source = this.getSource(sourceId);
@@ -3450,6 +3558,19 @@ export class CatalogDatabase {
 
   private itemRow(id: string): ItemRow | undefined {
     return this.one<ItemRow>('SELECT * FROM items WHERE id = ?', id);
+  }
+
+  /** A consistent read: a deferred transaction, which takes no write lock unless it writes. */
+  private readTransaction<T>(fn: () => T): T {
+    this.db.exec('BEGIN');
+    try {
+      const value = fn();
+      this.db.exec('COMMIT');
+      return value;
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
   }
 
   private transaction<T>(fn: () => T): T {

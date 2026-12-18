@@ -115,6 +115,7 @@ export interface FeatureFlags {
   gameCompanions?: boolean;
   gameCopySelection?: boolean;
   sourceDetailsWrite?: boolean;
+  librarySnapshot?: boolean;
   localOwnerSignIn?: boolean;
 }
 
@@ -1128,6 +1129,15 @@ export interface LibraryBrowsePage {
   items: LibraryBrowseEntry[];
   systemCounts?: SystemCount[];
   nextCursor: string | null;
+}
+
+export interface LibrarySnapshot {
+  version: string;
+  libraryId: string | null;
+  category: string;
+  itemCount: number;
+  systemCounts: SystemCount[];
+  items: LibraryBrowseEntry[];
 }
 
 export interface SystemCount {

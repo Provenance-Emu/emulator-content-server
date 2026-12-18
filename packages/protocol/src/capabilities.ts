@@ -24,6 +24,8 @@ export interface Capabilities {
     gameCompanions?: boolean;
     gameCopySelection?: boolean;
     sourceDetailsWrite?: boolean;
+    /** The whole library in one answer with an ETag: `browseLibrarySnapshot`. */
+    librarySnapshot?: boolean;
     /** The server wrote a local owner key this run, so `localSignIn` works from this computer. */
     localOwnerSignIn?: boolean;
   };
@@ -78,6 +80,7 @@ export function buildCapabilities(input: {
       gameCompanions: true,
       gameCopySelection: true,
       sourceDetailsWrite: true,
+      librarySnapshot: true,
       localOwnerSignIn: input.localOwnerSignIn === true,
     },
     limits: {

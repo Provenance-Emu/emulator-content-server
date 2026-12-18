@@ -23,6 +23,7 @@
     "GET /api/v1/browse",
     "GET /api/v1/browse-libraries",
     "GET /api/v1/browse/find",
+    "GET /api/v1/browse/snapshot",
     "GET /api/v1/capabilities",
     "GET /api/v1/changes",
     "GET /api/v1/device-pairing/requests",
@@ -399,6 +400,7 @@
         "gameCopySelection",
         "guestGrants",
         "icloudSaves",
+        "librarySnapshot",
         "localOwnerSignIn",
         "multiRange",
         "natTraversal",
@@ -2297,6 +2299,24 @@
       "required": [
         "items",
         "nextCursor"
+      ]
+    },
+    "LibrarySnapshot": {
+      "properties": [
+        "category",
+        "itemCount",
+        "items",
+        "libraryId",
+        "systemCounts",
+        "version"
+      ],
+      "required": [
+        "category",
+        "itemCount",
+        "items",
+        "libraryId",
+        "systemCounts",
+        "version"
       ]
     },
     "SystemCount": {

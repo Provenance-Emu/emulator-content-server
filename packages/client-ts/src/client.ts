@@ -85,6 +85,7 @@ import type {
   LibraryList,
   LibraryMemberList,
   LibraryOverview,
+  LibrarySnapshot,
   Manifest,
   MatchingOptions,
   MatchingPluginList,
@@ -664,6 +665,36 @@ export class ContentClient {
     );
     validateBrowsePage(page);
     return page;
+  }
+
+  /**
+   * The whole library in one compressed answer, so a device can filter and scroll it without
+   * paging. Pass the `version` you already hold and an unchanged library returns `null`.
+   * Check `capabilities().features.librarySnapshot`; an older server answers 404.
+   */
+  async browseSnapshot(
+    query: {
+      libraryId?: string;
+      unassigned?: true;
+      category?: LibrarySnapshot['category'];
+      rootId?: string;
+      includeRomDownload?: boolean;
+    },
+    version?: string,
+    signal?: AbortSignal,
+  ): Promise<LibrarySnapshot | null> {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query))
+      if (value !== undefined) params.set(key, String(value));
+    const response = await fetch(this.url(`/api/v1/browse/snapshot?${params}`), {
+      headers: { ...this.headers(), ...(version ? { 'if-none-match': `W/"${version}"` } : {}) },
+      signal: this.requestSignal(signal),
+    });
+    if (response.status === 304) return null;
+    if (!response.ok) throw await failure(response);
+    const snapshot: unknown = await response.json();
+    validateLibrarySnapshot(snapshot);
+    return snapshot;
   }
 
   /**
@@ -2373,29 +2404,60 @@ function slice(body: UploadBody, offset: number, end: number): UploadBody {
   return body instanceof Uint8Array ? body.subarray(offset, end) : body.slice(offset, end);
 }
 
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  !!v && typeof v === 'object' && !Array.isArray(v);
+const nullableString = (v: unknown) => v === null || typeof v === 'string';
+const count = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+const systemCounts = (v: unknown) =>
+  Array.isArray(v) &&
+  v.every(
+    (row: unknown) =>
+      isObject(row) && typeof row.systemId === 'string' && count(row.count) && row.count !== 0,
+  );
+
 function validateBrowsePage(value: unknown): asserts value is LibraryBrowsePage {
-  const object = (v: unknown): v is Record<string, unknown> =>
-    !!v && typeof v === 'object' && !Array.isArray(v);
-  const nullableString = (v: unknown) => v === null || typeof v === 'string';
-  const fail = () => {
+  const fail = (): never => {
     throw new TypeError('Invalid library browse response');
   };
+  if (
+    !isObject(value) ||
+    (value.systemCounts !== undefined && !systemCounts(value.systemCounts)) ||
+    !Array.isArray(value.items) ||
+    value.items.length > 100 ||
+    !nullableString(value.nextCursor) ||
+    (typeof value.nextCursor === 'string' && value.nextCursor.length > 4096)
+  )
+    return fail();
+  validateBrowseEntries(value.items, fail);
+}
+
+/** The whole scope in one answer: the same rows as a page, with no page limit on how many. */
+function validateLibrarySnapshot(value: unknown): asserts value is LibrarySnapshot {
+  const fail = (): never => {
+    throw new TypeError('Invalid library snapshot response');
+  };
+  if (
+    !isObject(value) ||
+    // It goes back in If-None-Match, so it holds only characters an entity tag may.
+    typeof value.version !== 'string' ||
+    !/^[\x21\x23-\x7e]{1,256}$/.test(value.version) ||
+    !nullableString(value.libraryId) ||
+    typeof value.category !== 'string' ||
+    !['games', 'saves', 'media', 'system_files'].includes(value.category) ||
+    !systemCounts(value.systemCounts) ||
+    !Array.isArray(value.items) ||
+    !count(value.itemCount) ||
+    value.itemCount !== value.items.length
+  )
+    return fail();
+  validateBrowseEntries(value.items, fail);
+}
+
+function validateBrowseEntries(items: unknown[], fail: () => never): void {
+  const object = isObject;
   const strings = (v: Record<string, unknown>, keys: string[]) =>
     keys.every((key) => typeof v[key] === 'string');
-  const integer = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
-  if (
-    object(value) &&
-    value.systemCounts !== undefined &&
-    (!Array.isArray(value.systemCounts) ||
-      value.systemCounts.some(
-        (row: unknown) =>
-          !object(row) ||
-          typeof row.systemId !== 'string' ||
-          !integer(row.count) ||
-          row.count === 0,
-      ))
-  )
-    fail();
+  const integer = count;
   const item = (v: unknown): v is Record<string, unknown> =>
     object(v) &&
     strings(v, ['id', 'libraryId', 'systemIdentifier', 'title', 'createdAt', 'updatedAt']) &&
@@ -2430,15 +2492,7 @@ function validateBrowsePage(value: unknown): asserts value is LibraryBrowsePage 
     (v.artworkAvailable === undefined || typeof v.artworkAvailable === 'boolean') &&
     v.contentPath === `/api/v1/sources/${encodeURIComponent(String(v.id))}/content`;
 
-  if (
-    !object(value) ||
-    !Array.isArray(value.items) ||
-    value.items.length > 100 ||
-    !nullableString(value.nextCursor) ||
-    (typeof value.nextCursor === 'string' && value.nextCursor.length > 4096)
-  )
-    return fail();
-  for (const entry of value.items) {
+  for (const entry of items) {
     if (
       !object(entry) ||
       typeof entry.entityType !== 'string' ||
@@ -2450,14 +2504,14 @@ function validateBrowsePage(value: unknown): asserts value is LibraryBrowsePage 
       typeof entry.canUpload !== 'boolean' ||
       typeof entry.canAdopt !== 'boolean'
     )
-      return fail();
+      fail();
     for (const key of ['item', 'asset', 'source'])
       if (
         key === entry.entityType
           ? !object(entry[key]) || entry[key].id !== entry.id
           : entry[key] !== undefined
       )
-        return fail();
+        fail();
     if (
       entry.entityType === 'item' &&
       (!item(entry.item) ||
@@ -2465,7 +2519,7 @@ function validateBrowsePage(value: unknown): asserts value is LibraryBrowsePage 
         entry.item.systemIdentifier !== entry.systemId ||
         entry.item.title !== entry.name)
     )
-      return fail();
+      fail();
     if (
       entry.entityType === 'asset' &&
       (!asset(entry.asset) ||
@@ -2475,7 +2529,7 @@ function validateBrowsePage(value: unknown): asserts value is LibraryBrowsePage 
         entry.asset.displayName !== entry.name ||
         (entry.canAdopt && !entry.asset.conflictOf))
     )
-      return fail();
+      fail();
     if (
       entry.entityType === 'source' &&
       (!source(entry.source) ||
@@ -2483,27 +2537,27 @@ function validateBrowsePage(value: unknown): asserts value is LibraryBrowsePage 
         entry.source.systemId !== entry.systemId ||
         (entry.source.title ?? entry.source.name) !== entry.name)
     )
-      return fail();
+      fail();
     if (
       (entry.entityType === 'source' && (entry.canUpload || entry.canAdopt)) ||
       (entry.entityType !== 'asset' && entry.parentItem !== undefined) ||
       (entry.entityType !== 'item' && entry.previewAsset !== undefined) ||
       (entry.entityType === 'item' && entry.canAdopt)
     )
-      return fail();
+      fail();
     if (
       entry.entityType === 'asset' &&
       (!object(entry.parentItem) ||
         (entry.asset as Record<string, unknown>).itemId !== entry.parentItem.id)
     )
-      return fail();
+      fail();
     if (
       entry.previewAsset !== undefined &&
       (!asset(entry.previewAsset) ||
         entry.previewAsset.kind !== 'artwork' ||
         entry.previewAsset.itemId !== entry.id)
     )
-      return fail();
+      fail();
   }
 }
 

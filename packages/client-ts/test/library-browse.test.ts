@@ -128,3 +128,67 @@ test('browse requires a primitive discriminator and matching payload', async () 
     globalThis.fetch = old;
   }
 });
+
+test('browseSnapshot checks every row like a page, past the page limit, and its envelope', async () => {
+  const old = globalThis.fetch;
+  const game = (i: number) => ({
+    entityType: 'item',
+    id: `i${i}`,
+    name: `Game ${i}`,
+    libraryId: 'l',
+    systemId: 's',
+    canUpload: false,
+    canAdopt: false,
+    item: {
+      id: `i${i}`,
+      libraryId: 'l',
+      systemIdentifier: 's',
+      title: `Game ${i}`,
+      revision: 1,
+      md5: null,
+      crc: null,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    },
+  });
+  const items = Array.from({ length: 250 }, (_, i) => game(i));
+  const valid = {
+    version: 'a'.repeat(32),
+    libraryId: 'l',
+    category: 'games',
+    itemCount: items.length,
+    systemCounts: [{ systemId: 's', count: items.length }],
+    items,
+  };
+  let result: unknown = valid;
+  let status = 200;
+  globalThis.fetch = async () =>
+    status === 304 ? new Response(null, { status }) : Response.json(result);
+  try {
+    const client = new ContentClient('http://example.test');
+    assert.equal((await client.browseSnapshot({ libraryId: 'l' }))?.items.length, 250);
+    status = 304;
+    assert.equal(await client.browseSnapshot({ libraryId: 'l' }, valid.version), null);
+    status = 200;
+    const broken = { ...game(7), item: { id: 'i7' } };
+    for (const malformed of [
+      null,
+      [],
+      { ...valid, items: [...items.slice(0, 200), broken] },
+      { ...valid, items: [...items, { ...game(300), entityType: ['item'] }], itemCount: 251 },
+      { ...valid, itemCount: 249 },
+      { ...valid, items: undefined },
+      { ...valid, version: 'has"quote' },
+      { ...valid, version: '' },
+      { ...valid, category: 'everything' },
+      { ...valid, libraryId: 7 },
+      { ...valid, systemCounts: [{ systemId: 's', count: 0 }] },
+      { ...valid, systemCounts: undefined },
+    ]) {
+      result = malformed;
+      await assert.rejects(client.browseSnapshot({ libraryId: 'l' }), /snapshot/i);
+    }
+  } finally {
+    globalThis.fetch = old;
+  }
+});

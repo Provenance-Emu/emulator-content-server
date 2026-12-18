@@ -1,11 +1,11 @@
 import { extname } from 'node:path';
-import { type Actor, DomainError } from '@ecs/domain';
+import { type Actor, DomainError, type ItemRecord, type SourceFileRecord } from '@ecs/domain';
 import { probeRoot } from '@ecs/storage';
 import type { FastifyInstance } from 'fastify';
 import { blobRoot, storedBlob } from './content.js';
 import type { ServerContext } from './context.js';
 import { assetDecision, itemDecision, jsonObject, requireActor, requireOwner } from './http.js';
-import { localSource, visibleSource } from './source-groups.js';
+import { localSource, sourceReader, visibleSource } from './source-groups.js';
 
 interface Copy {
   id: string;
@@ -19,6 +19,113 @@ interface Copy {
   grouped: boolean;
 }
 const extension = (name: string) => extname(name).slice(1).toLowerCase();
+
+/** A linked file as it is listed once any disk check is done: a disc set lists as one copy. */
+function settled(
+  source: SourceFileRecord,
+  members: SourceFileRecord[],
+  refresh: boolean,
+  checked: Pick<Copy, 'availability' | 'sizeBytes'>,
+): Pick<Copy, 'availability' | 'sizeBytes' | 'grouped'> {
+  let { availability, sizeBytes } = checked;
+  if (
+    source.groupError ||
+    (source.groupMembers?.length ?? 0) > members.length ||
+    (!refresh &&
+      availability === 'local' &&
+      members.some((member) => member.availability !== 'local'))
+  )
+    availability = 'offline';
+  const grouped = members.length > 1;
+  if (grouped)
+    sizeBytes += members
+      .filter((member) => member.id !== source.id)
+      .reduce((sum, member) => sum + member.size, 0);
+  return { availability, sizeBytes, grouped };
+}
+
+export interface LinkedCopy {
+  name: string;
+  grouped: boolean;
+  sizeBytes: number;
+}
+
+/** The linked files that may stand in for each game's ROM, read before any disk is checked. */
+export interface LinkedCandidates {
+  games: { itemId: string; sources: SourceFileRecord[] }[];
+  /** Each candidate's disc set, as sourceGroup reads it. */
+  groups: Map<string, SourceFileRecord[]>;
+}
+
+/**
+ * Phase one of choosing each game's linked local copy: the linked files gameCopies(context, actor,
+ * id, false) would consider, and their disc sets, read for many games in a few queries, not
+ * several per game: a whole-library snapshot can hold thousands. It reads only the database, so a
+ * caller can check the folders these files live in before pickLinkedCopies decides.
+ */
+export function linkedCopyCandidates(
+  context: ServerContext,
+  actor: Actor,
+  items: readonly ItemRecord[],
+): LinkedCandidates {
+  const { catalog } = context;
+  const readable = sourceReader(context, actor);
+  const linked = catalog.gameSourceCopiesFor(items.map((item) => item.id));
+  const games = items.map((item) => ({
+    itemId: item.id,
+    sources: (linked.get(item.id) ?? []).filter(
+      (source) =>
+        source.systemId === item.systemIdentifier &&
+        readable(source) &&
+        extension(source.relativePath) !== '',
+    ),
+  }));
+  const groups = catalog.sourceGroupsFor(games.flatMap((game) => game.sources));
+  return { games, groups };
+}
+
+/** Every file a pick reads: each candidate and the members of its disc set, once each. */
+export function linkedCandidateFiles(candidates: LinkedCandidates): SourceFileRecord[] {
+  const files = new Map<string, SourceFileRecord>();
+  for (const { sources } of candidates.games)
+    for (const source of sources)
+      for (const file of [source, ...(candidates.groups.get(source.id) ?? [])])
+        files.set(file.id, file);
+  return [...files.values()];
+}
+
+/**
+ * Phase two: for each game, the first candidate that gameCopies lists as a local source copy,
+ * decided the same way, with each file's availability and size as `live` reports them (a file in
+ * a folder that is offline now is offline, whatever its last scan found). A game without one is
+ * left out.
+ */
+export function pickLinkedCopies(
+  candidates: LinkedCandidates,
+  live: (source: SourceFileRecord) => Pick<SourceFileRecord, 'availability' | 'size'>,
+): Map<string, LinkedCopy> {
+  const copies = new Map<string, LinkedCopy>();
+  for (const { itemId, sources } of candidates.games)
+    for (const source of sources) {
+      const members = (candidates.groups.get(source.id) ?? [source]).map((member) => ({
+        ...member,
+        ...live(member),
+      }));
+      const now = live(source);
+      const copy = settled(source, members, false, {
+        availability: now.availability,
+        sizeBytes: now.size,
+      });
+      if (copy.availability !== 'local') continue;
+      copies.set(itemId, {
+        name: source.displayName,
+        grouped: copy.grouped,
+        sizeBytes: copy.sizeBytes,
+      });
+      break;
+    }
+  return copies;
+}
 
 function capabilities(input: unknown) {
   if (!Array.isArray(input) || input.length > 100)
@@ -126,29 +233,17 @@ export async function gameCopies(
         availability = error.code === 'source-evicted' ? 'evicted' : 'offline';
       }
     }
-    if (
-      source.groupError ||
-      (source.groupMembers?.length ?? 0) > members.length ||
-      (!refresh &&
-        availability === 'local' &&
-        members.some((member) => member.availability !== 'local'))
-    )
-      availability = 'offline';
-    const grouped = members.length > 1;
-    if (grouped)
-      sizeBytes += members
-        .filter((member) => member.id !== source.id)
-        .reduce((sum, member) => sum + member.size, 0);
+    const copy = settled(source, members, refresh, { availability, sizeBytes });
     results.push({
       id: source.id,
       kind: 'source',
       name: source.displayName,
       format,
-      sizeBytes,
-      contentPath: `/api/v1/sources/${source.id}/${grouped ? 'bundle' : 'content'}`,
-      availability,
+      sizeBytes: copy.sizeBytes,
+      contentPath: `/api/v1/sources/${source.id}/${copy.grouped ? 'bundle' : 'content'}`,
+      availability: copy.availability,
       medium,
-      grouped,
+      grouped: copy.grouped,
     });
   }
   return { systemId: item.systemIdentifier, items: results };

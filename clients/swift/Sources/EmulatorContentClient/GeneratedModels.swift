@@ -216,9 +216,10 @@ public struct FeatureFlags: Codable, Equatable, Sendable {
     public var gameCompanions: Bool?
     public var gameCopySelection: Bool?
     public var sourceDetailsWrite: Bool?
+    public var librarySnapshot: Bool?
     public var localOwnerSignIn: Bool?
 
-    public init(rangeRequests: Bool, multiRange: Bool, resumableUploads: Bool, changeFeed: Bool, guestGrants: Bool, virtualFormats: [String], webdav: Bool, natTraversal: Bool, webPlayback: Bool? = nil, playHistory: Bool? = nil, icloudSaves: Bool? = nil, romDownloadSummaries: Bool? = nil, gameCompanions: Bool? = nil, gameCopySelection: Bool? = nil, sourceDetailsWrite: Bool? = nil, localOwnerSignIn: Bool? = nil) {
+    public init(rangeRequests: Bool, multiRange: Bool, resumableUploads: Bool, changeFeed: Bool, guestGrants: Bool, virtualFormats: [String], webdav: Bool, natTraversal: Bool, webPlayback: Bool? = nil, playHistory: Bool? = nil, icloudSaves: Bool? = nil, romDownloadSummaries: Bool? = nil, gameCompanions: Bool? = nil, gameCopySelection: Bool? = nil, sourceDetailsWrite: Bool? = nil, librarySnapshot: Bool? = nil, localOwnerSignIn: Bool? = nil) {
         self.rangeRequests = rangeRequests
         self.multiRange = multiRange
         self.resumableUploads = resumableUploads
@@ -234,6 +235,7 @@ public struct FeatureFlags: Codable, Equatable, Sendable {
         self.gameCompanions = gameCompanions
         self.gameCopySelection = gameCopySelection
         self.sourceDetailsWrite = sourceDetailsWrite
+        self.librarySnapshot = librarySnapshot
         self.localOwnerSignIn = localOwnerSignIn
     }
 }
@@ -2259,6 +2261,24 @@ public struct LibraryBrowsePage: Codable, Equatable, Sendable {
         self.items = items
         self.systemCounts = systemCounts
         self.nextCursor = nextCursor
+    }
+}
+
+public struct LibrarySnapshot: Codable, Equatable, Sendable {
+    public var version: String
+    public var libraryId: String?
+    public var category: String
+    public var itemCount: Int
+    public var systemCounts: [SystemCount]
+    public var items: [LibraryBrowseEntry]
+
+    public init(version: String, libraryId: String? = nil, category: String, itemCount: Int, systemCounts: [SystemCount], items: [LibraryBrowseEntry]) {
+        self.version = version
+        self.libraryId = libraryId
+        self.category = category
+        self.itemCount = itemCount
+        self.systemCounts = systemCounts
+        self.items = items
     }
 }
 

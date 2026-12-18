@@ -126,6 +126,7 @@ export type {
   LibraryMemberList,
   LibraryOverview,
   LibraryOverviewFolder,
+  LibrarySnapshot,
   Manifest,
   ManifestFile,
   MatchingAutomaticResult,
