@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { ContentRoot, ContentRootSummary, Library, LibraryOverview, LibraryScope } from '@ecs/client';
   import { ContentError } from '@ecs/client';
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import type { ServerContext } from './lib/application';
   import {
     automaticText,
@@ -24,6 +24,7 @@
   import LibraryJobs from './LibraryJobs.svelte';
   import ActionMenu, { type MenuAction } from './components/ActionMenu.svelte';
   import Modal from './components/Modal.svelte';
+  import { reviewRequest } from './lib/status-bar';
 
   let {
     context,
@@ -43,7 +44,22 @@
   let actionFailure = $state<string | null>(null);
   let busy = $state('');
   let started = $state(0);
-  let selectedJob = $state<string>();
+  // The status bar's "to review" opens straight onto that run.
+  let selectedJob = $state<string | undefined>($reviewRequest ?? undefined);
+  // The run list may have moved to another run since, so each new request opens its run again.
+  // The list clears the request once it shows that run; the one this page opened with is already shown.
+  let handledRequest = untrack(() => $reviewRequest);
+  $effect(() => {
+    const requested = $reviewRequest;
+    if (!requested) {
+      handledRequest = null;
+      return;
+    }
+    if (requested !== handledRequest) {
+      handledRequest = requested;
+      untrack(() => showJob(requested));
+    }
+  });
   let activityHeading = $state<HTMLHeadingElement>();
   let folderPolicy = $state<{
     kind: 'watch' | 'organization' | 'disc';
@@ -98,6 +114,8 @@
     return () => {
       live = false;
       clearInterval(timer);
+      // A review request not shown before leaving belongs to this visit only.
+      reviewRequest.set(null);
     };
   });
   async function run(kind: 'scan' | 'match', rootId: string) {

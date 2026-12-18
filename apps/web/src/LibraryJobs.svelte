@@ -13,6 +13,7 @@
   import Icon from './components/Icon.svelte';
   import FastReview from './components/FastReview.svelte';
   import { createFastReview, type FastReviewController } from './lib/fast-review';
+  import { reviewRequest } from './lib/status-bar';
   let cleanup=$state(false),cleanupButton:HTMLButtonElement|undefined=$state();
   let {context,scope,onchanged,libraries=[],roots=[],folders=[],initialJobId}:{context:ServerContext;scope:LibraryJobScope;onchanged:()=>void;libraries?:Library[];roots?:ContentRootSummary[];folders?:LibraryOverviewFolder[];initialJobId?:string}=$props();
   // Cleanup proposals belong to one library; the all-libraries view leaves them out.
@@ -56,6 +57,12 @@
     let stalls=0;
     while($controller.nextCursor&&fast&&!$controller.failure&&stalls<3){const before=$controller.items.length;await controller.more();if($controller.items.length!==before)stalls=0;else if(++stalls<3)await new Promise(r=>setTimeout(r,300));}
   }
+  // Opened from the status bar: show that run's quick review as soon as it is ready.
+  $effect(()=>{
+    const requested=$reviewRequest;
+    if(!requested||selected?.id!==requested)return;
+    untrack(()=>{reviewRequest.set(null);reviewing=null;if(fastReview&&fastJob===requested&&!fast)void openFast();});
+  });
   // The reviewed marks go out before the results are read again, so the list shows them.
   async function closeFast(){fast=false;await fastReview?.finish();void controller.refresh();}
   const selected=$derived($controller.jobs.find(job=>job.id===$controller.selectedId));
