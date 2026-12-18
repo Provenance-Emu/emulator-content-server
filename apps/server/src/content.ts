@@ -1,5 +1,6 @@
 import { type FileHandle, open, stat } from 'node:fs/promises';
 import { relative } from 'node:path';
+import { pipeline, Transform } from 'node:stream';
 import type { CatalogDatabase } from '@ecs/database';
 import { type Actor, DomainError } from '@ecs/domain';
 import {
@@ -154,20 +155,28 @@ export async function sendSourceContent(
       throw new DomainError('not-found', 404, 'Source file not found');
     throw error;
   }
-  let opened: { size: number; etag: string };
+  let opened: { size: number; etag: string; handle: OpenedFile };
   try {
     const info = await handle.stat({ bigint: true });
     if (!info.isFile()) throw new DomainError('not-found', 404, 'Source file not found');
     opened = {
       size: Number(info.size),
       etag: downloadEtag(source.id, info.size, info.mtimeNs),
+      handle: { file: handle, size: info.size, mtimeNs: info.mtimeNs },
     };
   } catch (error) {
     await handle.close();
     throw error;
   }
   reply.header('etag', opened.etag);
-  return sendRange(request, reply, { path: full, offset: 0, ...opened, handle });
+  return sendRange(request, reply, { path: full, offset: 0, ...opened });
+}
+
+/** An open file, with the size and modification time that its tag was built from. */
+export interface OpenedFile {
+  file: FileHandle;
+  size: bigint;
+  mtimeNs: bigint;
 }
 
 /**
@@ -230,8 +239,9 @@ export async function sendContent(
 
 /**
  * Sends the bytes, or the asked-for range of them. With `handle`, the bytes come from that open
- * file rather than `path`, and this closes it on every outcome: the stream closes it when it ends,
- * fails or the client goes away.
+ * file rather than `path`, and this closes it on every outcome: once the body ends, fails or the
+ * client goes away. A file edited in place while it is sent breaks the transfer instead of
+ * finishing it, so a resumed download never joins old bytes to new ones.
  */
 export async function sendRange(
   request: FastifyRequest,
@@ -242,7 +252,7 @@ export async function sendRange(
     size: number;
     etag: string;
     keep?: boolean;
-    handle?: FileHandle;
+    handle?: OpenedFile;
   },
 ): Promise<FastifyReply> {
   const { handle } = source;
@@ -254,16 +264,50 @@ export async function sendRange(
       const reader = new FileContentReader(source.path, source.offset + source.size);
       return reply.send(reader.openRange(source.offset + body.start, source.offset + body.end));
     }
-    const stream = handle.createReadStream({
-      start: source.offset + body.start,
-      end: source.offset + body.end,
-      highWaterMark: 1024 * 1024,
-    });
+    const stream = unchangedBody(
+      reply,
+      handle,
+      source.offset + body.start,
+      source.offset + body.end,
+    );
     streaming = true;
     return reply.send(stream);
   } finally {
-    if (handle && !streaming) await handle.close();
+    if (handle && !streaming) await handle.file.close();
   }
+}
+
+/**
+ * Reads the range from the open file and checks, after each chunk is read and before it is sent,
+ * that the file still has the size and modification time its tag was built from. A chunk is a
+ * mebibyte, so the check is one fstat per mebibyte read, which costs far less than the read; and
+ * because every chunk is checked after it was read, no byte written after the tag was made is ever
+ * sent. A change breaks the transfer, so the client asks again and gets the new tag.
+ */
+function unchangedBody(
+  reply: FastifyReply,
+  opened: OpenedFile,
+  start: number,
+  end: number,
+): Transform {
+  const { file, size, mtimeNs } = opened;
+  // This closes the file itself, once nothing more will be read or checked: the read stream
+  // closing it at its end could race a check still waiting on the last chunk.
+  const read = file.createReadStream({ start, end, highWaterMark: 1024 * 1024, autoClose: false });
+  const checked = new Transform({
+    transform(chunk, _encoding, callback) {
+      file.stat({ bigint: true }).then((now) => {
+        if (now.size === size && now.mtimeNs === mtimeNs) return callback(null, chunk);
+        // Changed before the first byte: the error answer must not carry the old file's tag.
+        if (!reply.raw.headersSent) reply.removeHeader('etag').removeHeader('content-range');
+        callback(new Error('The file changed while it was being sent'));
+      }, callback);
+    },
+  });
+  pipeline(read, checked, () => {
+    file.close().catch(() => {});
+  });
+  return checked;
 }
 
 /** Sets the status and headers. Returns the byte range to send, or nothing when the answer is sent. */
