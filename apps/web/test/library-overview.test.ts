@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import type { LibraryOverviewFolder } from '@ecs/client';
 import {
   automaticText,
+  checkedDate,
   coverage,
   folderActions,
   folderName,
@@ -10,6 +11,7 @@ import {
   folderStatus,
   missingCount,
   overviewTotals,
+  reviewLookupId,
   stoppedLookupId,
 } from '../src/lib/library-overview.js';
 
@@ -193,6 +195,30 @@ test('each row leads with the work its status asks for and keeps the rest under 
     folderActions(folder({ automatic: { jobId: 'job', jobState: 'failed' } }), idle),
     { primary: 'review', more: ['scan', 'match'] },
   );
+});
+
+test('a finished lookup with matches to review leads with Review and opens that lookup', () => {
+  const idle = { scanState: 'idle' };
+  const reviewed = folder({ automatic: { jobId: 'done', jobState: 'completed', review: 2 } });
+  assert.equal(reviewLookupId(reviewed), 'done');
+  assert.deepEqual(folderActions(reviewed, idle), { primary: 'review', more: ['scan', 'match'] });
+  // A stopped lookup is the one to open even when another left matches to review.
+  assert.equal(
+    reviewLookupId(folder({ automatic: { stoppedJobId: 'stopped', jobId: 'done', review: 2 } })),
+    'stopped',
+  );
+  // Nothing to review, or no lookup to open: no Review.
+  assert.equal(reviewLookupId(folder({ automatic: { jobId: 'done', review: 0 } })), undefined);
+  assert.equal(reviewLookupId(folder({ automatic: { review: 2 } })), undefined);
+});
+
+test('a file check date shows the year only when it is not this year', () => {
+  const now = new Date(2026, 11, 18);
+  const thisYear = checkedDate(new Date(2026, 2, 4).toISOString(), now);
+  const lastYear = checkedDate(new Date(2025, 2, 4).toISOString(), now);
+  assert.notEqual(thisYear, lastYear);
+  assert.ok(!thisYear.includes('2026'));
+  assert.ok(lastYear.includes('2025'));
 });
 
 test('coverage is a whole percent and never divides by zero', () => {
