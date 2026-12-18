@@ -13,6 +13,7 @@
     overviewTotals,
     stoppedLookupId,
     reviewLookupId,
+    matchesLookupId,
     checkedDate,
   } from './lib/library-overview';
   import { explain } from './lib/problems';
@@ -230,7 +231,9 @@
                       actions={[
                         ...actions.more.map((action) => moreAction(action, folder.rootId, reviewJob, stopped)),
                         ...(activityJob
-                          ? [{ label: 'View lookup activity', onselect: () => showJob(activityJob) }]
+                          ? [activityJob === matchesLookupId(folder)
+                              ? { label: 'Review newer matches', detail: 'Confirm or reject the matches the latest lookup was unsure of.', onselect: () => showJob(activityJob) }
+                              : { label: 'View lookup activity', onselect: () => showJob(activityJob) }]
                           : []),
                         { label: 'Watch for changes…', detail: 'When the server rechecks this folder.', onselect: () => (folderPolicy = { kind: 'watch', root }) },
                         { label: 'Organization…', detail: 'Rename and sort files automatically.', onselect: () => (folderPolicy = { kind: 'organization', root }) },
