@@ -47,7 +47,7 @@ test('a folder belongs to the drive its path is on', () => {
   assert.equal(volumeName('\\\\studio\\roms\\gba'), 'roms');
 });
 
-test('every finished run counts toward review; only the newest run counts as running', () => {
+test('every finished run counts toward review; running runs are listed', () => {
   const summary = summarize(
     [
       job({ id: 'old', review: 27, createdAt: ago(3_600_000) }),
@@ -311,7 +311,7 @@ test('the bar warns when a drive drops off and restarts a paused run once', asyn
 
   roots = [root('a', '/Volumes/Drobo/ROMs', false)];
   await bar.refresh();
-  assert.deepEqual(get(bar).lost, ['Drobo']);
+  assert.deepEqual(get(bar).lost, ['/Volumes/Drobo']);
   roots = [root('a', '/Volumes/Drobo/ROMs', true)];
   await bar.refresh();
   assert.deepEqual(get(bar).lost, [], 'the warning clears when the drive is back');
@@ -370,5 +370,45 @@ test('an automatic restart that fails is reported too', async () => {
   for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
   assert.match(get(bar).restartFailure ?? '', /on its own.*disk busy/);
   assert.deepEqual(get(bar).resumed, []);
+  bar.stop();
+});
+
+test('a one-game lookup running beside a newer folder lookup for the same folder both show', () => {
+  const summary = summarize(
+    [
+      job({ id: 'one-game', state: 'running', createdAt: ago(120_000), updatedAt: ago(10_000) }),
+      job({ id: 'folder', state: 'queued', createdAt: ago(60_000), updatedAt: ago(60_000) }),
+    ],
+    [],
+    NOW,
+  );
+  assert.deepEqual(
+    summary.running.map((j) => j.id),
+    ['folder', 'one-game'],
+  );
+});
+
+test('a drive that goes offline as a same-named drive appears still gets its warning', async () => {
+  let roots = [root('a', '/media/alice/Games/snes', true)];
+  const bar = createStatusBar(
+    {
+      async libraryJobs() {
+        return { jobs: [], nextCursor: null };
+      },
+      async rootSummaries() {
+        return { items: roots };
+      },
+    } as never,
+    { storage: { getItem: () => 'off', setItem: () => undefined } },
+  );
+  await bar.refresh();
+  roots = [
+    root('a', '/media/alice/Games/snes', false),
+    root('b', '/run/media/alice/Games/gba', true),
+  ];
+  await bar.refresh();
+  assert.deepEqual(get(bar).lost, ['/media/alice/Games']);
+  bar.dismiss('/media/alice/Games');
+  assert.deepEqual(get(bar).lost, []);
   bar.stop();
 });

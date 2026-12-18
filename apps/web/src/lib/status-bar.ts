@@ -20,6 +20,8 @@ const JOB_PAGES = 4;
 const AUTO_RESUME_KEY = 'ecs.status.autoResume';
 
 export interface Volume {
+  /** Tells drives apart across status checks; the name can change when another drive appears. */
+  key: string;
   /**
    * The drive's name, or "This computer" for folders on the system drive. Two drives with the
    * same name get their owner or server added, so each shows on its own.
@@ -42,8 +44,6 @@ export interface StatusSummary {
   volumes: Volume[];
 }
 
-const scopeKey = (job: LibraryJob) =>
-  `${job.kind}:${job.scope.rootId ?? ''}:${job.scope.libraryId ?? ''}:${job.scope.unassigned ? 1 : 0}`;
 const time = (iso: string) => {
   const at = Date.parse(iso);
   return Number.isNaN(at) ? 0 : at;
@@ -94,16 +94,11 @@ export function summarize(
   roots: ContentRootSummary[],
   now = Date.now(),
 ): StatusSummary {
-  // For running and stopped work, only the newest run for each kind and scope counts; an older
-  // run was superseded.
-  const latest = new Map<string, LibraryJob>();
-  for (const job of jobs) {
-    const key = scopeKey(job);
-    const seen = latest.get(key);
-    if (!seen || time(job.createdAt) > time(seen.createdAt)) latest.set(key, job);
-  }
-  const current = [...latest.values()].sort((a, b) => time(b.createdAt) - time(a.createdAt));
-  const running = current.filter((job) => job.state === 'running' || job.state === 'queued');
+  // Every active run shows. The server lets a one-game lookup run beside a folder run for the
+  // same folder, so the newest run for a folder isn't always the one doing the work.
+  const running = jobs
+    .filter((job) => job.state === 'running' || job.state === 'queued')
+    .sort((a, b) => time(b.createdAt) - time(a.createdAt));
   const quiet = running
     .filter((job) => job.state === 'running' && now - time(job.updatedAt) > STALL_MS)
     .map((job) => job.id);
@@ -152,6 +147,7 @@ export function summarize(
   const volumes: Volume[] = drives.map(({ key, name, folders, online }, index) => {
     const shown = withOwner[index] as string;
     return {
+      key,
       name: (stillShared.get(shown) ?? 0) > 1 ? `${name} (${key})` : shown,
       folders,
       online,
@@ -168,7 +164,10 @@ type Client = Pick<ContentClient, 'libraryJobs' | 'rootSummaries' | 'resumeLibra
 
 export interface StatusBarState {
   summary: StatusSummary | null;
-  /** Drives that went offline while this page was open; cleared when they come back. */
+  /**
+   * Keys of drives that went offline while this page was open; cleared when they come back.
+   * Keys, not names, since a drive's name changes when another with the same name appears.
+   */
   lost: string[];
   autoResume: boolean;
   resumed: string[];
@@ -215,11 +214,11 @@ export function createStatusBar(
       if (!live) return;
       const summary = summarize(jobs, roots.items);
       const before = state.summary?.volumes ?? [];
-      const wasOnline = new Set(before.filter((v) => v.online).map((v) => v.name));
-      const offline = new Set(summary.volumes.filter((v) => !v.online).map((v) => v.name));
+      const wasOnline = new Set(before.filter((v) => v.online).map((v) => v.key));
+      const offline = new Set(summary.volumes.filter((v) => !v.online).map((v) => v.key));
       const lost = [
-        ...state.lost.filter((name) => offline.has(name)),
-        ...[...offline].filter((name) => wasOnline.has(name) && !state.lost.includes(name)),
+        ...state.lost.filter((key) => offline.has(key)),
+        ...[...offline].filter((key) => wasOnline.has(key) && !state.lost.includes(key)),
       ];
       update({ summary, lost, failure: null });
       // One restart at a time: resume() refuses while busy, and it loads again when done, which
@@ -310,8 +309,9 @@ export function createStatusBar(
       }
       update({ autoResume: on });
     },
-    dismiss(name: string) {
-      update({ lost: state.lost.filter((lost) => lost !== name) });
+    /** Hides the warning for the drive with this key. */
+    dismiss(key: string) {
+      update({ lost: state.lost.filter((lost) => lost !== key) });
     },
     stop,
   };

@@ -70,10 +70,11 @@
   </section>
 {:else if summary}
   <section class="status-bar" class:alert={offline.length > 0} aria-label="Server status">
-    {#each $bar.lost as name (name)}
+    {#each $bar.lost as key (key)}
+      {@const name = summary.volumes.find((volume) => volume.key === key)?.name ?? key}
       <div class="status-bar-warning" role="alert">
         <span><strong>{name} went offline.</strong> Games on it can't be played or checked until it's connected again.</span>
-        <button type="button" class="quiet" aria-label={`Dismiss the warning about ${name}`} onclick={() => bar.dismiss(name)}><Icon name="close" /></button>
+        <button type="button" class="quiet" aria-label={`Dismiss the warning about ${name}`} onclick={() => bar.dismiss(key)}><Icon name="close" /></button>
       </div>
     {/each}
     <div class="status-bar-row">
@@ -135,7 +136,7 @@
         {#if $bar.resumed.length}<p class="dim">Restarted {$bar.resumed.length} paused {$bar.resumed.length === 1 ? 'run' : 'runs'} on its own.</p>{/if}
         <div class="status-bar-group">
           <h2>Drives</h2>
-          {#each summary.volumes as volume (volume.name)}
+          {#each summary.volumes as volume (volume.key)}
             <div class="status-bar-item">
               <span><strong>{volume.name}</strong><span class="dim">{volume.folders.length} {volume.folders.length === 1 ? 'folder' : 'folders'}</span></span>
               <span class={`status-pill ${volume.online ? 'positive' : 'danger'}`}>{volume.online ? 'Connected' : 'Offline'}</span>

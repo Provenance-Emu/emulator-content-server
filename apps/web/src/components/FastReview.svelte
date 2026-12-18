@@ -1,6 +1,5 @@
 <script lang="ts">
   import type { LibraryJobItem } from '@ecs/client';
-  import { onMount } from 'svelte';
   import { type FastReviewController, type ReviewChoice, type ReviewRow, highConfidence, reviewRows } from '../lib/fast-review';
   import Icon from './Icon.svelte';
 
@@ -112,8 +111,6 @@
       }
     }
   }
-
-  onMount(() => () => void review.finish());
 </script>
 
 <svelte:window onkeydown={keydown} />
