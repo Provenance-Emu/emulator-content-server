@@ -33,13 +33,32 @@ test('Scans & details exposes folder policies, scan history and cleanup review',
   await page.keyboard.press('Escape');
   await expect(watch).toBeFocused();
 
-  await page.getByRole('button', { name: 'Review stopped lookup', exact: true }).click();
+  // A second press on More closes the menu rather than reopening it.
+  const menu = page.getByRole('menu', { name: 'More actions for Cleanup games', exact: true });
+  await watch.click();
+  await expect(menu).toBeVisible();
+  await watch.click();
+  await expect(menu).toBeHidden();
+
+  // Scrolling closes the menu and hands keyboard focus back to More.
+  await watch.focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(menu.getByRole('menuitem').first()).toBeFocused();
+  await page.evaluate(() => window.dispatchEvent(new Event('scroll')));
+  await expect(menu).toBeHidden();
+  await expect(watch).toBeFocused();
+
+  await page
+    .getByRole('button', { name: 'Review stopped lookup in Cleanup games', exact: true })
+    .click();
   await expect(page.getByRole('combobox', { name: 'Server activity' })).toHaveValue(job.id);
   await expect(
     page.getByRole('button', { name: 'Resume remaining work', exact: true }),
   ).toBeVisible();
 
-  await page.getByRole('button', { name: 'Check files in Cleanup games', exact: true }).click();
+  // Review leads while the lookup is stopped, so checking files is under More.
+  await watch.click();
+  await page.getByRole('menuitem', { name: /^Check files/ }).click();
   const scanHistory = page.getByRole('combobox', { name: 'Server activity' });
   await expect(scanHistory).toContainText('Cleanup games · Folder scan · Finished');
 

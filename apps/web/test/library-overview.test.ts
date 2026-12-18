@@ -4,11 +4,13 @@ import type { LibraryOverviewFolder } from '@ecs/client';
 import {
   automaticText,
   coverage,
+  folderActions,
   folderName,
   folderStatus,
   missingCount,
   overviewTotals,
   runningLookup,
+  stoppedLookupId,
   unavailableText,
 } from '../src/lib/library-overview.js';
 
@@ -94,6 +96,14 @@ test('folder status is one short word with its tone', () => {
     label: 'Needs review',
     tone: 'attention',
   });
+  assert.deepEqual(
+    folderStatus(
+      true,
+      folder({ automatic: { jobId: 'job', jobState: 'failed', state: 'unchanged' } }),
+      summary(),
+    ),
+    { label: 'Needs review', tone: 'attention' },
+  );
   assert.deepEqual(folderStatus(true, folder({ automatic: { review: 3 } }), summary()), {
     label: 'Needs review',
     tone: 'attention',
@@ -114,6 +124,52 @@ test('folder status is one short word with its tone', () => {
     label: 'Missing details',
     tone: 'neutral',
   });
+});
+
+test('a stopped lookup is one the server interrupted or the latest that failed', () => {
+  assert.equal(
+    stoppedLookupId(folder({ automatic: { stoppedJobId: 'stopped', jobId: 'last' } })),
+    'stopped',
+  );
+  assert.equal(
+    stoppedLookupId(folder({ automatic: { jobId: 'last', jobState: 'failed' } })),
+    'last',
+  );
+  assert.equal(
+    stoppedLookupId(folder({ automatic: { jobId: 'last', jobState: 'finished' } })),
+    undefined,
+  );
+  assert.equal(stoppedLookupId(folder({ automatic: { jobState: 'failed' } })), undefined);
+});
+
+test('each row leads with the work its status asks for and keeps the rest under More', () => {
+  const idle = { scanState: 'idle' };
+  const failed = { scanState: 'failed' };
+  const done = { withDetails: 10, withCover: 10 };
+  assert.deepEqual(folderActions(folder(done), idle), { primary: 'scan', more: [] });
+  assert.deepEqual(folderActions(folder(), idle), { primary: 'match', more: ['scan'] });
+  assert.deepEqual(folderActions(folder(), undefined), { primary: 'match', more: ['scan'] });
+  assert.deepEqual(folderActions(folder(), failed), { primary: 'scan', more: ['match'] });
+  assert.deepEqual(folderActions(folder({ automatic: { stoppedJobId: 'job' } }), idle), {
+    primary: 'review',
+    more: ['scan', 'match'],
+  });
+  // A failed file check and an interrupted lookup: the status says to check files again, so
+  // checking files leads and the stopped lookup stays one step away.
+  assert.deepEqual(folderActions(folder({ automatic: { stoppedJobId: 'job' } }), failed), {
+    primary: 'scan',
+    more: ['review', 'match'],
+  });
+  assert.deepEqual(folderActions(folder({ ...done, automatic: { stoppedJobId: 'job' } }), failed), {
+    primary: 'scan',
+    more: ['review'],
+  });
+  // A failed lookup has a job id but is not interrupted; it still leads with review and can be
+  // started again from More.
+  assert.deepEqual(
+    folderActions(folder({ automatic: { jobId: 'job', jobState: 'failed' } }), idle),
+    { primary: 'review', more: ['scan', 'match'] },
+  );
 });
 
 test('coverage is a whole percent and never divides by zero', () => {

@@ -73,18 +73,57 @@ interface FolderScan {
   lastScanAt: string | null;
 }
 
+/**
+ * The lookup the owner should review: one the server interrupted, or the latest when it failed.
+ * A failed lookup has a job id but is not counted as interrupted, so both count here.
+ */
+export function stoppedLookupId(folder: LibraryOverviewFolder): string | undefined {
+  const { stoppedJobId, jobId, jobState } = folder.automatic;
+  if (typeof stoppedJobId === 'string') return stoppedJobId;
+  if (jobState === 'failed' && typeof jobId === 'string') return jobId;
+  return undefined;
+}
+
+export type FolderAction = 'review' | 'scan' | 'match';
+export interface FolderActions {
+  /** The one button the row shows. */
+  primary: FolderAction;
+  /** The other work the row offers, in its More menu. */
+  more: FolderAction[];
+}
+
+/**
+ * Which work a folder's row leads with. A failed file check comes first, since its status asks to
+ * check files again; a stopped lookup next; then missing details. Nothing that applies is dropped:
+ * whatever is not the lead goes in the More menu.
+ */
+export function folderActions(
+  folder: LibraryOverviewFolder,
+  scan: Pick<FolderScan, 'scanState'> | undefined,
+): FolderActions {
+  const review = stoppedLookupId(folder) !== undefined;
+  const missing = missingCount(folder) > 0;
+  const primary: FolderAction =
+    scan?.scanState === 'failed' ? 'scan' : review ? 'review' : missing ? 'match' : 'scan';
+  const offered: Record<FolderAction, boolean> = { review, scan: true, match: missing };
+  const more = (['review', 'scan', 'match'] as const).filter(
+    (action) => action !== primary && offered[action],
+  );
+  return { primary, more };
+}
+
 /** One short state for a folder's row, most urgent first; the sentence beside it says the rest. */
 export function folderStatus(
   enabled: boolean,
   folder: LibraryOverviewFolder,
   scan: FolderScan | undefined,
 ): FolderStatus {
-  const { jobState, state, stoppedJobId, review } = folder.automatic;
+  const { jobState, state, review } = folder.automatic;
   if (scan?.online === false) return { label: 'Offline', tone: 'danger' };
   if (scan?.scanState === 'failed') return { label: 'Check stopped', tone: 'danger' };
   if (scan?.scanState === 'pending') return { label: 'Checking', tone: 'active' };
   if (jobState === 'running') return { label: 'Looking up', tone: 'active' };
-  if (typeof stoppedJobId === 'string' || (typeof review === 'number' && review > 0))
+  if (stoppedLookupId(folder) !== undefined || (typeof review === 'number' && review > 0))
     return { label: 'Needs review', tone: 'attention' };
   if (scan && !scan.lastScanAt) return { label: 'Not checked', tone: 'neutral' };
   if (folder.games && !missingCount(folder)) return { label: 'Up to date', tone: 'positive' };
