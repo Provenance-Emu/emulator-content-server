@@ -103,8 +103,12 @@ export function highConfidence(list: ReviewChoice[]): boolean {
   );
 }
 
+/**
+ * A disc, side or tape marker, bracketed or bare. "Part" and "Track" join a set only in brackets
+ * or with "of N", since a bare "Part 2" is usually a separate game.
+ */
 const PART =
-  /\s*[([]?\s*(?:disc|disk|cd|side|part|tape|track)\s*(?:[0-9]{1,2}|[a-d])(?:\s*of\s*[0-9]{1,2})?\s*[)\]]?/i;
+  /\s*(?:[([]\s*(?:disc|disk|cd|side|part|tape|track)\s*(?:[0-9]{1,2}|[a-d])(?:\s*of\s*[0-9]{1,2})?\s*[)\]]|\b(?:disc|disk|cd|side|tape)\s*(?:[0-9]{1,2}|[a-d])(?:\s*of\s*[0-9]{1,2})?\b|\b(?:part|track)\s*(?:[0-9]{1,2}|[a-d])\s*of\s*[0-9]{1,2}\b)/i;
 
 /** The name a multi-part set shares: the file name without its disc, side or track marker. */
 export function setName(name: string): string | null {
@@ -436,15 +440,32 @@ export function createFastReview(
         rows.slice(0, touched.length).flatMap(({ row }) => row.items.map((i) => i.sourceId)),
       );
       const partial = saved.filter((entry) => !done.has(entry.sourceId));
-      await removeSaved(partial).catch(() => undefined);
-      saved.splice(0, saved.length, ...saved.filter((entry) => done.has(entry.sourceId)));
-      update({ failure: explain(error) });
+      const rolledBack = await removeSaved(partial).then(
+        () => true,
+        () => false,
+      );
+      // A slot the rollback couldn't remove stays recorded, so Undo can take it out later.
+      saved.splice(
+        0,
+        saved.length,
+        ...saved.filter((entry) => done.has(entry.sourceId) || entry.slots.length),
+      );
+      update({
+        failure: rolledBack
+          ? explain(error)
+          : `${explain(error)} Part of it was saved and couldn't be taken back. Use Undo to try again.`,
+      });
     }
-    if (touched.length) {
+    const failedRow = rows[touched.length]?.row;
+    const leftBehind = saved.some(
+      (entry) => entry.slots.length && failedRow?.items.some((i) => i.sourceId === entry.sourceId),
+    );
+    if (touched.length || leftBehind) {
       pendingReviewed = [...pendingReviewed, ...settled];
       const done = { ...state.done };
       for (const id of accepted) done[id] = 'accepted';
-      update({ done, last: { kind: 'accept', rowIds: touched, saved, reviewed: settled } });
+      const rowIds = touched.length ? touched : [failedRow?.id ?? ''];
+      update({ done, last: { kind: 'accept', rowIds, saved, reviewed: settled } });
       if (leftOver)
         update({
           failure: `${leftOver === 1 ? 'One disc has' : `${leftOver} discs have`} no suggestion for that title yet, so ${leftOver === 1 ? 'it stays' : 'they stay'} in the list. Open details to finish ${leftOver === 1 ? 'it' : 'them'}.`,
@@ -536,8 +557,9 @@ export function createFastReview(
   function finish() {
     finishing ??= (async () => {
       await working;
-      await flushReviewed();
+      // Undo ends before the marks go out, so it can't remove a match the server just marked reviewed.
       if (state.last) update({ last: null });
+      await flushReviewed();
     })().finally(() => {
       finishing = null;
     });
@@ -556,7 +578,8 @@ export function createFastReview(
     finish,
     dispose() {
       lifetime.abort();
-      void flushReviewed();
+      // Waits for a save in progress, so the games it settles still get their reviewed marks.
+      void finish();
       for (const url of Object.values(state.covers)) URL.revokeObjectURL(url);
     },
   };

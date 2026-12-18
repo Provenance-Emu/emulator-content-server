@@ -422,3 +422,108 @@ test('an accept made while a skip is still sending reviewed marks is refused, so
   assert.equal(get(review).busy, null);
   review.dispose();
 });
+
+test('numbered game titles stay separate games; only disc and side markers join a set', () => {
+  assert.equal(setName('The Last of Us Part 1.chd'), null);
+  assert.equal(setName('Discbound Rally (USA).chd'), null);
+  assert.equal(setName('Shenmue (Part 1 of 2).zip'), 'shenmue');
+  assert.equal(setName('Riven (Track 2).bin'), 'riven');
+  const item = (sourceId: string, name: string): LibraryJobItem => ({
+    sourceId,
+    status: 'review',
+    saved: 0,
+    suggestions: 1,
+    error: null,
+    source: { id: sourceId, rootId: 'r', name } as LibraryJobItem['source'],
+  });
+  const rows = reviewRows(
+    [item('a', 'The Last of Us Part 1.chd'), item('b', 'The Last of Us Part 2.chd')],
+    (i) => i.source?.name ?? '',
+  );
+  assert.deepEqual(
+    rows.map((r) => r.items.map((i) => i.sourceId)),
+    [['a'], ['b']],
+  );
+});
+
+test('an undo made while finishing sends the reviewed mark is refused, so no saved game loses its match', async () => {
+  const { client, calls } = fakeClient();
+  const review = createFastReview(client as never, 'job', () => ({}));
+  review.preload([item]);
+  await settle();
+  await settle();
+  await review.accept({ id: 's1', name: 'Pitfall!', items: [item] });
+  const mark = client.reviewLibraryJobItem;
+  let release = () => {};
+  client.reviewLibraryJobItem = async (job, sourceId) => {
+    await new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return mark(job, sourceId);
+  };
+  const finishing = review.finish();
+  await settle();
+  await review.undo();
+  release();
+  await finishing;
+  assert.deepEqual(calls, ['save m1', 'save a1', 'reviewed s1']);
+  assert.equal(get(review).done.s1, 'accepted');
+  assert.equal(get(review).last, null);
+  review.dispose();
+});
+
+test('leaving the review during a save still sends that game its reviewed mark', async () => {
+  const { client, calls } = fakeClient();
+  const review = createFastReview(client as never, 'job', () => ({}));
+  review.preload([item]);
+  await settle();
+  await settle();
+  const save = client.saveSourceMatch;
+  let release = () => {};
+  let hold = true;
+  client.saveSourceMatch = async (id, req, candidateId, revision) => {
+    if (hold) {
+      hold = false;
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+    }
+    return save(id, req, candidateId, revision);
+  };
+  const accepting = review.accept({ id: 's1', name: 'Pitfall!', items: [item] });
+  await settle();
+  review.dispose();
+  release();
+  await accepting;
+  for (let i = 0; i < 5; i++) await settle();
+  assert.deepEqual(calls, ['save m1', 'save a1', 'reviewed s1']);
+});
+
+test('a slot that a failed accept could not take back stays in undo', async () => {
+  const { client, calls } = fakeClient();
+  const review = createFastReview(client as never, 'job', () => ({}));
+  review.preload([item]);
+  await settle();
+  await settle();
+  const save = client.saveSourceMatch;
+  client.saveSourceMatch = async (id, req, candidateId, revision) => {
+    if (candidateId === 'a1') throw Object.assign(new Error('server'), { status: 500 });
+    return save(id, req, candidateId, revision);
+  };
+  const remove = client.removeSourceMatch;
+  let offline = true;
+  client.removeSourceMatch = async (id, kind, revision, signal, role) => {
+    if (offline) throw new Error('offline');
+    return remove(id, kind, revision, signal, role);
+  };
+  await review.accept({ id: 's1', name: 'Pitfall!', items: [item] });
+  assert.equal(get(review).done.s1, undefined);
+  assert.match(get(review).failure ?? '', /Undo/);
+  assert.deepEqual(get(review).last?.saved, [{ sourceId: 's1', slots: ['metadata'] }]);
+  offline = false;
+  await review.undo();
+  assert.equal(calls.at(-1), 'remove metadata');
+  assert.equal(get(review).last, null);
+  assert.ok(!calls.includes('reviewed s1'));
+  review.dispose();
+});
