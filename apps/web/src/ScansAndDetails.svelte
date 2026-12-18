@@ -8,7 +8,7 @@
     coverage,
     type FolderAction,
     folderActions,
-    folderName,
+    folderNames,
     folderStatus,
     overviewTotals,
     stoppedLookupId,
@@ -64,6 +64,7 @@
   let loading = false;
   let retryAt = 0;
   const totals = $derived(overviewTotals(overview?.folders ?? []));
+  const names = $derived(folderNames((overview?.folders ?? []).map((folder) => folder.label)));
   const count = (value: number) => value.toLocaleString();
   const libraryName = (id: string | null) =>
     id ? (libraries.find((library) => library.id === id)?.name ?? 'Library') : 'Unassigned';
@@ -179,7 +180,7 @@
             <tr><th>Folder</th><th>Status</th><th class="numeric">Games</th><th>Details</th><th>Covers</th><th><span class="visually-hidden">Actions</span></th></tr>
           </thead>
           <tbody>
-            {#each overview.folders as folder (folder.rootId)}
+            {#each overview.folders as folder, index (folder.rootId)}
               {@const root = { id: folder.rootId, label: folder.label, libraryId: folder.libraryId }}
               {@const summary = summaries.find((entry) => entry.root.id === root.id)}
               {@const status = folderStatus(overview.automaticMatching, folder, summary)}
@@ -188,7 +189,7 @@
               {@const activityJob = typeof folder.automatic.jobId === 'string' && folder.automatic.jobId !== stoppedJob ? folder.automatic.jobId : undefined}
               <tr>
                 <td class="scan-folder" title={folder.label}>
-                  <strong>{folderName(folder.label)}</strong>
+                  <strong>{names[index] ?? folder.label}</strong>
                   <small class="dim">{libraryName(folder.libraryId)}</small>
                 </td>
                 <td class="scan-status">
