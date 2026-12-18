@@ -6,6 +6,7 @@ import {
   coverage,
   folderActions,
   folderName,
+  folderNames,
   folderStatus,
   missingCount,
   overviewTotals,
@@ -124,6 +125,30 @@ test('folder status is one short word with its tone', () => {
   });
 });
 
+test('a checked folder with no games says so instead of asking for details', () => {
+  const checked = {
+    online: true as boolean | null,
+    scanState: 'idle',
+    lastScanAt: '2026-12-17T10:00:00Z' as string | null,
+  };
+  const empty = folder({ games: 0, withDetails: 0, withCover: 0, unavailable: 0 });
+  assert.deepEqual(folderStatus(true, empty, checked), { label: 'No games', tone: 'neutral' });
+  assert.deepEqual(folderStatus(false, empty, checked), { label: 'No games', tone: 'neutral' });
+  assert.deepEqual(
+    folderStatus(true, folder({ ...empty, automatic: { state: 'waiting' } }), checked),
+    { label: 'No games', tone: 'neutral' },
+  );
+  // Never checked stays its own state, so an empty folder is not mistaken for one with no games.
+  assert.deepEqual(folderStatus(true, empty, { ...checked, lastScanAt: null }), {
+    label: 'Not checked',
+    tone: 'neutral',
+  });
+  assert.deepEqual(folderStatus(true, empty, { ...checked, scanState: 'pending' }), {
+    label: 'Checking',
+    tone: 'active',
+  });
+});
+
 test('a stopped lookup is one the server interrupted or the latest that failed', () => {
   assert.equal(
     stoppedLookupId(folder({ automatic: { stoppedJobId: 'stopped', jobId: 'last' } })),
@@ -182,4 +207,30 @@ test('app container folder names read as their app', () => {
   assert.equal(folderName('iCloud~org~provenance-emu~provenance'), 'iCloud › provenance');
   assert.equal(folderName('ROMS (Drobo)'), 'ROMS (Drobo)');
   assert.equal(folderName('a~b'), 'a~b');
+});
+
+test('a folder name is never empty', () => {
+  assert.equal(folderName('iCloud~com~maker~'), 'iCloud › maker');
+  assert.equal(folderName('iCloud~com~maker~App~'), 'iCloud › App');
+  assert.equal(folderName('iCloud~~~'), 'iCloud~~~');
+  assert.equal(folderName('Games/'), 'Games/');
+});
+
+test('folders shown together keep distinct names', () => {
+  assert.deepEqual(
+    folderNames(['iCloud~com~alpha~Games', 'iCloud~com~beta~Games', 'iCloud~com~maker~iCube']),
+    ['iCloud › alpha › Games', 'iCloud › beta › Games', 'iCloud › iCube'],
+  );
+  // Same app and maker under different prefixes: the full label tells them apart.
+  assert.deepEqual(folderNames(['iCloud~com~maker~App', 'iCloud~org~maker~App']), [
+    'iCloud~com~maker~App',
+    'iCloud~org~maker~App',
+  ]);
+  assert.deepEqual(folderNames(['iCloud~com~maker~App', 'ROMS']), ['iCloud › App', 'ROMS']);
+  // A shortened name that matches another folder's own label shows more of its own.
+  assert.deepEqual(folderNames(['iCloud~com~maker~App', 'iCloud › App']), [
+    'iCloud › maker › App',
+    'iCloud › App',
+  ]);
+  assert.deepEqual(folderNames([]), []);
 });
