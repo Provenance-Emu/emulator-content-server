@@ -1288,9 +1288,10 @@ td > button,
 button.small.icon-only {
   padding: 0;
 }
-/* Row actions sit side by side on one line, never stacked at random widths. */
+/* Row actions sit side by side on one line, never stacked at random widths. A name shown as a
+   text button (a collection's game) is not an action and wraps like any other text. */
 .cell-actions,
-td:has(> button) {
+td:has(> button:not(.text-button)) {
   white-space: nowrap;
 }
 .cell-actions {
