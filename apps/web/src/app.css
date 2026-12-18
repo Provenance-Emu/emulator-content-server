@@ -1275,11 +1275,11 @@ button.danger.primary {
 button.small,
 td > button,
 .cell-actions button {
-  --control-height: var(--control-height-compact);
-  min-height: var(--control-height);
-  padding-block: 0;
-  padding-inline: var(--space-3);
   font-size: var(--text-label);
+}
+/* Small icon buttons stay square: no side padding pushing the icon out. */
+button.small.icon-only {
+  padding: 0;
 }
 /* Row actions sit side by side on one line, never stacked at random widths. */
 .cell-actions,
@@ -1940,6 +1940,18 @@ section.library-home {
     --control-padding-block: 0.3rem;
     --control-padding-inline: var(--space-3);
     --control-font-size: var(--text-label);
+  }
+  /* Row buttons get the compact height only with a precise pointer; touch keeps full targets. */
+  button.small,
+  td > button,
+  .cell-actions button {
+    --control-height: var(--control-height-compact);
+    min-height: var(--control-height);
+    padding-block: 0;
+    padding-inline: var(--space-3);
+  }
+  button.small.icon-only {
+    padding: 0;
   }
   .library-tools summary {
     min-height: var(--control-height);
@@ -2892,6 +2904,7 @@ details[open] > summary::before {
   overflow: hidden;
 }
 .meter-fill {
+  display: block;
   height: 100%;
   border-radius: inherit;
   background: var(--color-accent);
