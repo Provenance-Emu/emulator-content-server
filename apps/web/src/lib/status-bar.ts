@@ -53,7 +53,10 @@ const time = (iso: string) => {
  * The drive a server folder lives on, from its path: a key that tells drives apart, the name
  * to show, and the user or server it belongs to when the path says.
  */
-export function volumeOf(path: string): { key: string; name: string; owner: string | null } {
+export function volumeOf(
+  path: string,
+  medium?: string | null,
+): { key: string; name: string; owner: string | null } {
   const mac = /^\/Volumes\/([^/]+)/.exec(path);
   if (mac?.[1]) return { key: mac[0], name: mac[1], owner: null };
   const media = /^\/(?:media|run\/media)\/([^/]+)\/([^/]+)/.exec(path);
@@ -72,6 +75,12 @@ export function volumeOf(path: string): { key: string; name: string; owner: stri
       name: share[2],
       owner: share[1],
     };
+  // A network share mounted somewhere unusual is its own drive, so it can't hide behind local folders.
+  if (medium === 'network') {
+    const trimmed = path.replace(/[\\/]+$/, '');
+    const name = trimmed.split(/[\\/]/).pop() || trimmed;
+    return { key: `network:${trimmed}`, name, owner: null };
+  }
   return { key: '', name: 'This computer', owner: null };
 }
 
@@ -98,7 +107,11 @@ export function summarize(
   const quiet = running
     .filter((job) => job.state === 'running' && now - time(job.updatedAt) > STALL_MS)
     .map((job) => job.id);
-  const stalled = current.filter((job) => job.state === 'interrupted');
+  // Every paused run counts. The server keeps a paused folder run until it is resumed or
+  // cancelled, and a newer one-game lookup for the same folder doesn't replace it.
+  const stalled = jobs
+    .filter((job) => job.state === 'interrupted')
+    .sort((a, b) => time(b.createdAt) - time(a.createdAt));
   // Every finished look-up keeps its own games waiting until they're decided in that run, so
   // each run counts, including earlier runs and automatic batches for the same folder.
   let review = 0;
@@ -116,20 +129,34 @@ export function summarize(
   }
   const byKey = new Map<string, Volume & { owner: string | null; key: string }>();
   for (const root of roots) {
-    const { key, name, owner } = volumeOf(root.root.path);
+    const { key, name, owner } = volumeOf(root.root.path, root.medium);
     const volume = byKey.get(key) ?? { key, name, owner, folders: [], online: true };
     volume.folders.push(root);
     // A drive is offline when every folder on it is; unknown counts as online.
     volume.online = volume.folders.some((folder) => folder.online !== false);
     byKey.set(key, volume);
   }
-  const named = new Map<string, number>();
-  for (const volume of byKey.values()) named.set(volume.name, (named.get(volume.name) ?? 0) + 1);
-  const volumes: Volume[] = [...byKey.values()].map(({ key, name, owner, folders, online }) => ({
-    name: (named.get(name) ?? 0) > 1 ? `${name} (${owner ?? key})` : name,
-    folders,
-    online,
-  }));
+  const count = (names: string[]) => {
+    const counts = new Map<string, number>();
+    for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
+    return counts;
+  };
+  const drives = [...byKey.values()];
+  const named = count(drives.map((volume) => volume.name));
+  const withOwner = drives.map(({ key, name, owner }) =>
+    (named.get(name) ?? 0) > 1 ? `${name} (${owner ?? key})` : name,
+  );
+  // Two drives can still share a name and owner, such as /media/alice/Games and
+  // /run/media/alice/Games; their mount paths tell them apart.
+  const stillShared = count(withOwner);
+  const volumes: Volume[] = drives.map(({ key, name, folders, online }, index) => {
+    const shown = withOwner[index] as string;
+    return {
+      name: (stillShared.get(shown) ?? 0) > 1 ? `${name} (${key})` : shown,
+      folders,
+      online,
+    };
+  });
   volumes.sort((a, b) => Number(a.online) - Number(b.online) || a.name.localeCompare(b.name));
   return { running, quiet, stalled, review, reviewJobId: reviewJob?.id ?? null, volumes };
 }
@@ -243,6 +270,13 @@ export function createStatusBar(
         ...(automatic ? { resumed: [...state.resumed.filter((id) => id !== job.id), job.id] } : {}),
       });
     } catch (error) {
+      if (!live) return;
+      if (error instanceof ContentError && (error.status === 401 || error.status === 403)) {
+        // The session ended: leave the owner view, the same as a status check would.
+        stop();
+        hooks.rejected?.(error.status);
+        return;
+      }
       // The run stays in the stopped list for the owner to try again; say why it didn't start.
       update({
         restartFailure: `${automatic ? "A paused run couldn't restart on its own" : "The run couldn't restart"}: ${explain(error)}`,
