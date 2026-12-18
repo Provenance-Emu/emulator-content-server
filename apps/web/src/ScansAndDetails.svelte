@@ -224,7 +224,7 @@
                   </small>
                   {#if folder.unavailable}
                     <small class="dim">{unavailableText(folder.unavailable, summary?.online)}</small>
-                    <button type="button" class="small" disabled={!!busy} aria-label={`Check files again in ${folder.label}`} onclick={() => void run('scan', folder.rootId)}>Check again</button>
+                    <button type="button" class="small" disabled={!!busy} aria-label={`Check again in ${folder.label}`} onclick={() => void run('scan', folder.rootId)}>Check again</button>
                   {/if}
                 </td>
                 <td class="numeric" data-label="Games">{count(folder.games)}</td>
