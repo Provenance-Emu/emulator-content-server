@@ -80,44 +80,55 @@ test('a download is read from the file it was validated against, even if the pat
     const file = join(base, 'Generated.iso');
     const original = Buffer.from(Array.from({ length: 4096 }, (_, i) => i % 251));
     await writeFile(file, original);
+    // The test opens the file and swaps the path before each request, so the
+    // handler itself touches no files: it serves the handle it is given.
+    let prepared: { handle: Awaited<ReturnType<typeof open>>; size: number } | undefined;
+    const prepare = async () => {
+      await writeFile(file, original);
+      const handle = await open(file, 'r');
+      // A FileHandle emits 'close', though its type does not say it is an emitter.
+      closed.push(once(handle as unknown as EventEmitter, 'close'));
+      const info = await handle.stat();
+      // Another program swaps in a different file of the same size after the open.
+      const swap = join(base, 'swap.iso');
+      await writeFile(swap, Buffer.alloc(4096, 9));
+      await rename(swap, file);
+      prepared = { handle, size: info.size };
+    };
     app.route({
       method: ['GET', 'HEAD'],
       url: '/content',
       handler: async (request, reply) => {
-        const handle = await open(file, 'r');
-        // A FileHandle emits 'close', though its type does not say it is an emitter.
-        closed.push(once(handle as unknown as EventEmitter, 'close'));
-        const info = await handle.stat();
-        // Another program swaps in a different file of the same size after the open.
-        const swap = join(base, 'swap.iso');
-        await writeFile(swap, Buffer.alloc(4096, 9));
-        await rename(swap, file);
+        const current = prepared;
+        prepared = undefined;
+        assert.ok(current);
         return sendRange(request, reply, {
           path: file,
           offset: 0,
-          size: info.size,
+          size: current.size,
           etag: '"opened"',
-          handle,
+          handle: current.handle,
         });
       },
     });
+    await prepare();
     const resumed = await app.inject({
       url: '/content',
       headers: { range: 'bytes=1000-', 'if-range': '"opened"' },
     });
     assert.equal(resumed.statusCode, 206);
     assert.deepEqual(resumed.rawPayload, original.subarray(1000));
-    await writeFile(file, original);
+    await prepare();
     const whole = await app.inject({ url: '/content' });
     assert.deepEqual(whole.rawPayload, original);
 
     // Answers without a body close the file too.
-    await writeFile(file, original);
+    await prepare();
     assert.equal((await app.inject({ method: 'HEAD', url: '/content' })).statusCode, 200);
-    await writeFile(file, original);
+    await prepare();
     const beyond = await app.inject({ url: '/content', headers: { range: 'bytes=9000-' } });
     assert.equal(beyond.statusCode, 416);
-    await writeFile(file, original);
+    await prepare();
     const many = await app.inject({ url: '/content', headers: { range: 'bytes=0-1,4-5' } });
     assert.equal(many.statusCode >= 400, true);
     assert.equal(closed.length, 5);
