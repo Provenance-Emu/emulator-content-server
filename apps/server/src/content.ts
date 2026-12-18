@@ -298,14 +298,22 @@ function unchangedBody(
   // its handle whatever autoClose says; the close below then has nothing left to do. Keep this a
   // pipeline: a plain pipe would not pass the body's destroy back and the file would stay open.
   const read = file.createReadStream({ start, end, highWaterMark: 1024 * 1024, autoClose: false });
+  // A failure before the first byte becomes an error answer, which must not carry the file's tag
+  // or range. Fastify replaces the length and type itself.
+  const failed = (error: Error) => {
+    if (!reply.raw.headersSent) reply.removeHeader('etag').removeHeader('content-range');
+    return error;
+  };
+  read.on('error', failed);
   const checked = new Transform({
     transform(chunk, _encoding, callback) {
-      file.stat({ bigint: true }).then((now) => {
-        if (now.size === size && now.mtimeNs === mtimeNs) return callback(null, chunk);
-        // Changed before the first byte: the error answer must not carry the old file's tag.
-        if (!reply.raw.headersSent) reply.removeHeader('etag').removeHeader('content-range');
-        callback(new Error('The file changed while it was being sent'));
-      }, callback);
+      file.stat({ bigint: true }).then(
+        (now) => {
+          if (now.size === size && now.mtimeNs === mtimeNs) return callback(null, chunk);
+          callback(failed(new Error('The file changed while it was being sent')));
+        },
+        (error: Error) => callback(failed(error)),
+      );
     },
   });
   pipeline(read, checked, () => {

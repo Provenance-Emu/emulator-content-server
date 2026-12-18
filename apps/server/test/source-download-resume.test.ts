@@ -328,3 +328,51 @@ test('a download whose client goes away closes its file', async () => {
     await rm(base, { recursive: true, force: true });
   }
 });
+
+test('a download whose file cannot be read or checked answers an error without its tag or range', async () => {
+  const base = await mkdtemp(join(tmpdir(), 'ecs-resume-'));
+  const app = Fastify();
+  try {
+    const file = join(base, 'Unreadable.iso');
+    await writeFile(file, Buffer.alloc(4096, 3));
+    let prepared: OpenedFile | undefined;
+    // Files are prepared before each request, never in the route handler. fail names the call
+    // on the open file that fails: the read of the body, or the check after it.
+    const prepare = async (fail: 'read' | 'stat') => {
+      const handle = await open(file, 'r');
+      const info = await handle.stat({ bigint: true });
+      const patched = handle as unknown as Record<string, unknown>;
+      patched[fail] = async () => {
+        throw new Error(`${fail} failed`);
+      };
+      prepared = { file: handle, size: info.size, mtimeNs: info.mtimeNs };
+    };
+    app.get('/content', async (request, reply) => {
+      const current = prepared;
+      prepared = undefined;
+      assert.ok(current);
+      return sendRange(request, reply, {
+        path: file,
+        offset: 0,
+        size: Number(current.size),
+        etag: '"opened"',
+        handle: current,
+      });
+    });
+    for (const fail of ['read', 'stat'] as const) {
+      await prepare(fail);
+      const answer = await app.inject({
+        url: '/content',
+        headers: { range: 'bytes=100-', 'if-range': '"opened"' },
+      });
+      assert.equal(answer.statusCode, 500, fail);
+      assert.equal(answer.headers.etag, undefined, fail);
+      assert.equal(answer.headers['content-range'], undefined, fail);
+      assert.match(String(answer.headers['content-type']), /json/, fail);
+      assert.equal(Number(answer.headers['content-length']), answer.rawPayload.length, fail);
+    }
+  } finally {
+    await app.close();
+    await rm(base, { recursive: true, force: true });
+  }
+});
