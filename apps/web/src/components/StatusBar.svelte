@@ -27,7 +27,11 @@
 
   onMount(() => {
     bar.start();
-    return () => bar.stop();
+    return () => {
+      bar.stop();
+      // The bar belongs to one server and session; a request it made doesn't carry over.
+      reviewRequest.set(null);
+    };
   });
 
   function scopeName(job: LibraryJob) {
