@@ -11,6 +11,7 @@ import {
   loadPlayerCatalogSnapshot,
   openServer,
 } from '@ecs/server';
+import { selectHttpsPort } from './https-port-options.js';
 import {
   addLocation,
   addRoot,
@@ -42,8 +43,6 @@ import {
 import { isBuild, lockUpdateFile, readJson, runtime, updateDirectory } from './update-files.js';
 
 const DEFAULT_PORT = 8473;
-/** HTTPS for browsers on the home network, beside the plain port the apps use. */
-const DEFAULT_HTTPS_PORT = 8443;
 
 async function main(): Promise<void> {
   const command = process.argv[2];
@@ -474,28 +473,14 @@ function listenConfig(): {
   };
 }
 
-/**
- * The HTTPS address is on by default whenever the server listens on the home network, because
- * a browser there gets no offline copy or install prompt from an http page. It is off on
- * loopback (http://localhost already counts as secure) and behind a public TLS proxy, which owns
- * TLS itself. `--no-https` or `ECS_HTTPS=0` turns it off.
- */
 function httpsPort(host: string, port: number, publicInternet: boolean): number | null {
-  if (has('--no-https') || process.env.ECS_HTTPS === '0') return null;
-  const explicit = value('--https-port') ?? process.env.ECS_HTTPS_PORT;
-  if (explicit === undefined) {
-    if (publicInternet || isLoopbackHost(host)) return null;
-    return DEFAULT_HTTPS_PORT;
-  }
-  const selected = Number(explicit);
-  if (!Number.isInteger(selected) || selected < 1 || selected > 65535)
-    throw new Error('--https-port is invalid');
-  if (selected === port) throw new Error('--https-port must differ from --port');
-  return selected;
-}
-
-function isLoopbackHost(host: string): boolean {
-  return host === 'localhost' || host === '::1' || /^127\./.test(host);
+  return selectHttpsPort({
+    host,
+    port,
+    publicInternet,
+    disabled: has('--no-https') || process.env.ECS_HTTPS === '0',
+    explicit: value('--https-port') ?? process.env.ECS_HTTPS_PORT,
+  });
 }
 
 function chdmanPath(): string | undefined {

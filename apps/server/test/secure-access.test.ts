@@ -8,6 +8,7 @@ import test from 'node:test';
 import { openServer } from '../src/index.js';
 import { ensureLocalTls, permittedAddress } from '../src/local-tls.js';
 import { cookieToken } from '../src/secure-access.js';
+import { bindFailure } from '../src/secure-listener.js';
 
 const names = { dns: ['localhost', 'studio.local'], ips: ['127.0.0.1', '::1', '192.168.1.50'] };
 
@@ -79,6 +80,14 @@ test('without a secure address the setup downloads are absent and nothing redire
       url: '/setup/secure-access.mobileconfig',
     });
     assert.equal(profile.statusCode, 404);
+    assert.match(String(profile.headers['content-type']), /^application\/problem\+json/);
+    const problem = profile.json();
+    assert.equal(problem.type, 'urn:ecs:problem:not-found');
+    assert.equal(problem.status, 404);
+    assert.equal(problem.title, 'This server has no secure address');
+    const certificate = await server.app.inject({ method: 'GET', url: '/setup/secure-access.cer' });
+    assert.equal(certificate.statusCode, 404);
+    assert.equal(certificate.json().type, 'urn:ecs:problem:not-found');
     const capabilities = await server.app.inject({ method: 'GET', url: '/api/v1/capabilities' });
     assert.equal(capabilities.json().secureAccess, undefined);
     const page = await server.app.inject({
@@ -223,4 +232,83 @@ test('an unusable stored authority is set aside, never overwritten, and a read e
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('an authority missing its key or its certificate is set aside, never overwritten', async () => {
+  for (const lost of ['authority-key.pem', 'authority.pem']) {
+    const dir = await mkdtemp(join(tmpdir(), 'ecs-tls-'));
+    try {
+      const now = new Date('2026-12-18T12:00:00Z');
+      const first = await ensureLocalTls(dir, 'Den Server', names, now);
+      const survivor = lost === 'authority.pem' ? 'authority-key.pem' : 'authority.pem';
+      const kept = await readFile(join(dir, 'tls', survivor), 'utf8');
+      await rm(join(dir, 'tls', lost));
+      const next = await ensureLocalTls(dir, 'Den Server', names, now);
+      assert.equal(next.authorityReplaced, true, lost);
+      assert.equal(next.authorityReplacement, 'unusable', lost);
+      assert.notEqual(next.authorityFingerprint, first.authorityFingerprint, lost);
+      const files = await readdir(join(dir, 'tls'));
+      const aside = files.find((file) => file.startsWith(`${survivor}.`) && file.endsWith('.bak'));
+      assert.ok(aside, `${survivor} set aside when ${lost} is missing`);
+      assert.equal(await readFile(join(dir, 'tls', aside), 'utf8'), kept);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test('an expired authority is set aside and replaced; one not valid yet is kept', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'ecs-tls-'));
+  try {
+    const now = new Date('2026-12-18T12:00:00Z');
+    const first = await ensureLocalTls(dir, 'Den Server', names, now);
+    const authority = new X509Certificate(first.authorityDer);
+
+    // A clock behind the authority's start is a clock that has not synced, not a reason to make
+    // every device trust again.
+    const early = await ensureLocalTls(
+      dir,
+      'Den Server',
+      names,
+      new Date(Date.parse(authority.validFrom) - 86_400_000),
+    );
+    assert.equal(early.authorityReplaced, false);
+    assert.equal(early.authorityFingerprint, first.authorityFingerprint);
+
+    const later = new Date(Date.parse(authority.validTo) + 86_400_000);
+    const next = await ensureLocalTls(dir, 'Den Server', names, later);
+    assert.equal(next.authorityReplaced, true);
+    assert.equal(next.authorityReplacement, 'expired');
+    assert.notEqual(next.authorityFingerprint, first.authorityFingerprint);
+    const renewed = new X509Certificate(next.authorityDer);
+    assert.ok(Date.parse(renewed.validTo) > later.getTime());
+    const leaf = new X509Certificate(next.cert);
+    assert.ok(leaf.verify(renewed.publicKey), 'the server certificate is reissued under it');
+    const files = await readdir(join(dir, 'tls'));
+    assert.ok(files.some((file) => /^authority-key\.pem\..+\.bak$/.test(file)));
+    assert.ok(files.some((file) => /^authority\.pem\..+\.bak$/.test(file)));
+    assert.equal(
+      (await ensureLocalTls(dir, 'Den Server', names, later)).authorityReplaced,
+      false,
+      'the new authority is kept',
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a secure listener that cannot bind says why', () => {
+  const failure = (code?: string) => Object.assign(new Error('listen failed'), { code });
+  assert.equal(
+    bindFailure(8443, failure('EADDRINUSE')),
+    'Secure address unavailable: port 8443 is in use',
+  );
+  assert.equal(
+    bindFailure(443, failure('EACCES')),
+    'Secure address unavailable: could not listen on port 443 (EACCES)',
+  );
+  assert.equal(
+    bindFailure(8443, failure()),
+    'Secure address unavailable: could not listen on port 8443',
+  );
 });

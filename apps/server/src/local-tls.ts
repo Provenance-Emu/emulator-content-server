@@ -62,9 +62,16 @@ export interface LocalTlsMaterial {
   authorityName: string;
   /** True when the stored authority could not be used and a new one was made this call. */
   authorityReplaced: boolean;
+  /**
+   * Why the stored authority was set aside: its files could not be used, or it had expired.
+   * Null when the stored authority was used or none existed yet.
+   */
+  authorityReplacement: AuthorityReplacement;
   /** DNS names and addresses the server certificate covers. */
   names: string[];
 }
+
+export type AuthorityReplacement = 'unusable' | 'expired' | null;
 
 export interface LocalNames {
   dns: string[];
@@ -144,8 +151,9 @@ function ipBytes(address: string): Buffer | null {
 /**
  * Loads this server's authority and server certificate from `<dataDir>/tls`, creating the
  * authority on first use and reissuing the server certificate when its names change or it is
- * close to expiring. The authority itself is never replaced here: a new one would have to be
- * trusted again on every device.
+ * close to expiring. The authority is replaced only when its files cannot be used or it has
+ * expired, because a new one has to be trusted again on every device; the old files are set
+ * aside as `.bak`, never deleted.
  */
 export async function ensureLocalTls(
   dataDir: string,
@@ -169,7 +177,8 @@ export async function ensureLocalTls(
     authorityDer: authority.cert.raw,
     authorityFingerprint: authority.cert.fingerprint256,
     authorityName: authority.name,
-    authorityReplaced: authority.replaced,
+    authorityReplaced: authority.replaced !== null,
+    authorityReplacement: authority.replaced,
     names: wanted.map((name) => name.replace(/^(?:DNS|IP):/, '')),
   };
 }
@@ -182,30 +191,26 @@ interface Pair {
 
 interface Authority extends Pair {
   name: string;
-  /** True when unusable authority files were set aside and a new authority was made. */
-  replaced: boolean;
+  /** Why stored authority files were set aside and a new authority was made, or null. */
+  replaced: AuthorityReplacement;
 }
 
 /** Why a stored pair could not be used: absent, or present but not a matching key and certificate. */
 type PairState = { status: 'missing' } | { status: 'unusable' } | ({ status: 'ok' } & Pair);
 
 /**
- * Reads a key and certificate. Only a file that does not exist counts as missing; any other read
- * error (permissions, too many open files) is thrown, so a passing fault never looks like a
- * first start and never replaces an authority that devices already trust.
+ * Reads a key and certificate. Only both files being absent counts as missing (a first start);
+ * one file without the other is unusable, so the survivor is set aside rather than overwritten.
+ * Any other read error (permissions, too many open files) is thrown, so a passing fault never
+ * looks like a first start and never replaces an authority that devices already trust.
  */
 async function readPair(directory: string, name: string): Promise<PairState> {
-  let keyPem: string;
-  let certPem: string;
-  try {
-    [keyPem, certPem] = await Promise.all([
-      readFile(join(directory, `${name}-key.pem`), 'utf8'),
-      readFile(join(directory, `${name}.pem`), 'utf8'),
-    ]);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { status: 'missing' };
-    throw error;
-  }
+  const [keyPem, certPem] = await Promise.all([
+    readIfPresent(join(directory, `${name}-key.pem`)),
+    readIfPresent(join(directory, `${name}.pem`)),
+  ]);
+  if (keyPem === null && certPem === null) return { status: 'missing' };
+  if (keyPem === null || certPem === null) return { status: 'unusable' };
   try {
     const key = createPrivateKey(keyPem);
     const cert = new X509Certificate(certPem);
@@ -213,6 +218,15 @@ async function readPair(directory: string, name: string): Promise<PairState> {
     return { status: 'ok', keyPem, key, cert };
   } catch {
     return { status: 'unusable' };
+  }
+}
+
+async function readIfPresent(path: string): Promise<string | null> {
+  try {
+    return await readFile(path, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
   }
 }
 
@@ -235,12 +249,17 @@ async function loadOrCreateAuthority(
   now: Date,
 ): Promise<Authority> {
   const existing = await readPair(directory, 'authority');
-  if (existing.status === 'ok' && existing.cert.ca) {
-    return { ...existing, name: commonName(existing.cert), replaced: false };
+  const expired = existing.status === 'ok' && Date.parse(existing.cert.validTo) <= now.getTime();
+  if (existing.status === 'ok' && existing.cert.ca && !expired) {
+    // A certificate that is not valid yet is still reused: that means this computer's clock is
+    // behind, and replacing a trusted authority over a clock that has not synced yet would make
+    // every device trust again for nothing. It starts working once the clock is right.
+    return { ...existing, name: commonName(existing.cert), replaced: null };
   }
-  // Files that are there but unreadable as an authority are kept aside, never overwritten, so an
-  // owner can put them back; the caller logs that devices must trust the new authority.
-  const replaced = existing.status !== 'missing';
+  // Files that are there but unusable or expired are kept aside, never overwritten, so an owner
+  // can put them back; the caller logs that devices must trust the new authority.
+  const replaced: AuthorityReplacement =
+    existing.status === 'missing' ? null : expired ? 'expired' : 'unusable';
   if (replaced) await setAside(directory, 'authority', now);
   const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
   const name = `${cleanLabel(label)} local authority ${randomBytes(3).toString('hex')}`;

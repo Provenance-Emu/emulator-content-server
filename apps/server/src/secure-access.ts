@@ -1,6 +1,8 @@
 import { isLoopbackAddress } from '@ecs/auth';
+import { DomainError } from '@ecs/domain';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { ServerContext } from './context.js';
+import { sendProblem } from './http.js';
 import { peerAddress } from './local-access.js';
 import { authorityProfile } from './local-tls.js';
 
@@ -47,15 +49,16 @@ export function registerSecureAccess(app: FastifyInstance, context: ServerContex
     return reply.redirect(`https://${authority}:${secure.port}${request.url}`, 307);
   });
 
-  const unavailable = (reply: FastifyReply) =>
-    reply.code(404).type('application/problem+json').send({
-      status: 404,
-      title: 'This server has no secure address',
-    });
+  const unavailable = (request: FastifyRequest, reply: FastifyReply) =>
+    sendProblem(
+      reply,
+      new DomainError('not-found', 404, 'This server has no secure address'),
+      request,
+    );
 
-  app.get(SECURE_PROFILE_PATH, async (_request, reply) => {
+  app.get(SECURE_PROFILE_PATH, async (request, reply) => {
     const secure = context.secureAccess;
-    if (!secure) return unavailable(reply);
+    if (!secure) return unavailable(request, reply);
     return reply
       .type('application/x-apple-aspen-config')
       .header('content-disposition', 'attachment; filename="emulation-server.mobileconfig"')
@@ -63,9 +66,9 @@ export function registerSecureAccess(app: FastifyInstance, context: ServerContex
       .send(authorityProfile(secure.material(), context.catalog.server().serverId));
   });
 
-  app.get(SECURE_CERTIFICATE_PATH, async (_request, reply) => {
+  app.get(SECURE_CERTIFICATE_PATH, async (request, reply) => {
     const secure = context.secureAccess;
-    if (!secure) return unavailable(reply);
+    if (!secure) return unavailable(request, reply);
     return reply
       .type('application/pkix-cert')
       .header('content-disposition', 'attachment; filename="emulation-server.cer"')

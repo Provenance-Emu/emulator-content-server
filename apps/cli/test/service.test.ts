@@ -3,6 +3,11 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
+import {
+  DEFAULT_HTTPS_PORT,
+  FALLBACK_HTTPS_PORT,
+  selectHttpsPort,
+} from '../src/https-port-options.js';
 import { appendRotatingLog } from '../src/log.js';
 import {
   type CommandResult,
@@ -326,4 +331,22 @@ test('a service keeps its secure address choice', () => {
   const chosen = serveArguments({ ...base, httpsPort: 9443 });
   assert.equal(chosen[chosen.indexOf('--https-port') + 1], '9443');
   assert.ok(serveArguments({ ...base, httpsPort: null }).includes('--no-https'));
+});
+
+test('the secure address never takes the plain port', () => {
+  const lan = { host: '0.0.0.0', publicInternet: false, disabled: false, explicit: undefined };
+  assert.equal(selectHttpsPort({ ...lan, port: 8473 }), DEFAULT_HTTPS_PORT);
+  // The owner moved the plain port onto the default HTTPS port; the default steps aside.
+  assert.equal(selectHttpsPort({ ...lan, port: DEFAULT_HTTPS_PORT }), FALLBACK_HTTPS_PORT);
+  assert.notEqual(FALLBACK_HTTPS_PORT, DEFAULT_HTTPS_PORT);
+  // A port the owner chose is theirs to fix.
+  assert.throws(
+    () => selectHttpsPort({ ...lan, port: 9000, explicit: '9000' }),
+    /--https-port must differ from --port/,
+  );
+  assert.equal(selectHttpsPort({ ...lan, port: 8473, explicit: '9443' }), 9443);
+  assert.throws(() => selectHttpsPort({ ...lan, port: 8473, explicit: 'x' }), /invalid/);
+  assert.equal(selectHttpsPort({ ...lan, port: 8473, disabled: true }), null);
+  assert.equal(selectHttpsPort({ ...lan, host: '127.0.0.1', port: 8473 }), null);
+  assert.equal(selectHttpsPort({ ...lan, port: 8473, publicInternet: true }), null);
 });

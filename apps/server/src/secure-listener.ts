@@ -47,7 +47,7 @@ export async function holdSecureListener(
   secure.on('tlsClientError', () => {});
   const bound = await new Promise<boolean>((resolve) => {
     secure.once('error', (error) => {
-      app.log.warn({ err: error }, `Secure address unavailable: port ${options.port} is in use`);
+      app.log.warn({ err: error }, bindFailure(options.port, error));
       resolve(false);
     });
     secure.listen(options.port, options.host, () => {
@@ -89,9 +89,19 @@ export async function holdSecureListener(
   };
 }
 
+/** Says "in use" only when it is; any other failure names its code (EACCES, EADDRNOTAVAIL). */
+export function bindFailure(port: number, error: NodeJS.ErrnoException): string {
+  if (error.code === 'EADDRINUSE') return `Secure address unavailable: port ${port} is in use`;
+  return `Secure address unavailable: could not listen on port ${port}${error.code ? ` (${error.code})` : ''}`;
+}
+
 function warnIfReplaced(app: FastifyInstance, material: LocalTlsMaterial) {
-  if (!material.authorityReplaced) return;
+  if (!material.authorityReplacement) return;
+  const why =
+    material.authorityReplacement === 'expired'
+      ? 'the stored local authority has expired'
+      : 'the stored local authority could not be used';
   app.log.warn(
-    'Secure address: the stored local authority could not be used, so it was set aside as .bak files in the tls folder and a new one was made. Devices must trust the new authority again.',
+    `Secure address: ${why}, so it was set aside as .bak files in the tls folder and a new one was made. Devices must trust the new authority again.`,
   );
 }
