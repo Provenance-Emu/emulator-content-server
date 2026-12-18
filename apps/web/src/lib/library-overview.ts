@@ -126,7 +126,9 @@ export function folderStatus(
   if (stoppedLookupId(folder) !== undefined || (typeof review === 'number' && review > 0))
     return { label: 'Needs review', tone: 'attention' };
   if (scan && !scan.lastScanAt) return { label: 'Not checked', tone: 'neutral' };
-  if (folder.games && !missingCount(folder)) return { label: 'Up to date', tone: 'positive' };
+  // Checked, and nothing indexed: nothing is missing, but nothing is up to date either.
+  if (!folder.games) return { label: 'No games', tone: 'neutral' };
+  if (!missingCount(folder)) return { label: 'Up to date', tone: 'positive' };
   if (enabled && (jobState === 'queued' || state === 'waiting'))
     return { label: 'Queued', tone: 'neutral' };
   return { label: 'Missing details', tone: 'neutral' };
@@ -138,14 +140,51 @@ export function coverage(part: number, total: number): number {
   return Math.min(100, Math.floor((part / total) * 100));
 }
 
+const ICLOUD_SEPARATOR = '~';
+
+/** The non-empty parts after `iCloud` in an app container's label, or null for any other label. */
+function iCloudParts(label: string): string[] | null {
+  const [first, ...rest] = label.split(ICLOUD_SEPARATOR);
+  if (first !== 'iCloud' || rest.length < 2) return null;
+  const parts = rest.filter((part) => part.length > 0);
+  return parts.length ? parts : null;
+}
+
+/** An app container named by its last `depth` parts; the full label once that would show them all. */
+function shortName(label: string, depth: number): string {
+  const parts = iCloudParts(label);
+  if (!parts || depth >= parts.length) return label;
+  return `iCloud › ${parts.slice(-depth).join(' › ')}`;
+}
+
 /**
  * An app's iCloud container shows as `iCloud~com~maker~App`; name it by the app instead.
- * Anything else is left exactly as the owner named it.
+ * Anything else is left exactly as the owner named it, and a name is never empty.
  */
 export function folderName(label: string): string {
-  const parts = label.split('~');
-  if (parts[0] === 'iCloud' && parts.length >= 3) return `iCloud › ${parts.at(-1)}`;
-  return label;
+  return shortName(label, 1);
+}
+
+/**
+ * Names for folders shown together, in the same order. Each keeps its short name unless another
+ * folder would show the same one; those show more of their label until they differ, and the full
+ * label when nothing shorter does.
+ */
+export function folderNames(labels: readonly string[]): string[] {
+  const names = labels.map((label) => shortName(label, 1));
+  const deepest = Math.max(0, ...labels.map((label) => iCloudParts(label)?.length ?? 0));
+  const colliding = () => {
+    const seen = new Map<string, number>();
+    for (const name of names) seen.set(name, (seen.get(name) ?? 0) + 1);
+    return names.flatMap((name, index) => ((seen.get(name) ?? 0) > 1 ? [index] : []));
+  };
+  for (let depth = 2; depth <= deepest; depth += 1) {
+    const clashes = colliding();
+    if (!clashes.length) return names;
+    for (const index of clashes) names[index] = shortName(labels[index] ?? '', depth);
+  }
+  for (const index of colliding()) names[index] = labels[index] ?? '';
+  return names;
 }
 
 /** The folder whose lookup is running now, so a queued folder can say what it waits for. */
