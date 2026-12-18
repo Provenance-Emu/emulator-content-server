@@ -27,8 +27,10 @@ test('folder setup offers both defaults and folder settings preview the organiza
 
   await page.getByRole('button', { name: 'Open Scans & details', exact: true }).click();
   await page.getByRole('button', { name: 'More actions for Generated games', exact: true }).click();
-  await page.getByRole('menuitem', { name: /^Organization/ }).click();
-  const policy = page.getByRole('dialog', { name: 'Automatic organization', exact: true });
+  await page.getByRole('menuitem', { name: /^Folder settings/ }).click();
+  const policy = page
+    .getByRole('dialog', { name: /^Folder settings/ })
+    .getByRole('region', { name: 'Automatic organization', exact: true });
   await policy.getByRole('button', { name: 'Preview automatic organization', exact: true }).click();
   await expect(policy.getByText('NES/generated/generated.nes', { exact: true })).toBeVisible();
   expect((await fixture.client.sourceOrganizationPolicy(root.id)).enabled).toBe(false);

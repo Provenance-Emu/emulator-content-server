@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import type { ContentClient } from '@ecs/client';
   import { explain } from './lib/problems';
+  import Switch from './components/Switch.svelte';
 
   let { client, rootId, sourceId, onconverted = () => {} }: {
     client: ContentClient;
@@ -31,6 +32,26 @@
     return () => { mounted = false; };
   });
 
+  // Folder settings save as soon as a switch changes; converting one game stays an explicit button.
+  async function save(next: { enabled: boolean; keepOriginals: boolean }) {
+    const previous = { enabled, keepOriginals };
+    enabled = next.enabled;
+    keepOriginals = next.keepOriginals;
+    working = true;
+    failure = '';
+    message = '';
+    try {
+      await client.setFolderDiscConversion(rootId, next);
+      message = next.enabled ? 'Discs will be compressed after the next folder check.' : 'Disc compression is off for this folder.';
+    } catch (error) {
+      enabled = previous.enabled;
+      keepOriginals = previous.keepOriginals;
+      failure = explain(error);
+    } finally {
+      working = false;
+    }
+  }
+
   async function apply() {
     working = true;
     failure = '';
@@ -52,24 +73,33 @@
   }
 </script>
 
-<form class="disc-conversion" onsubmit={(event) => { event.preventDefault(); void apply(); }}>
-  {#if !sourceId}
-    <label><input type="checkbox" bind:checked={enabled} disabled={loading || working} /> Convert supported discs after scans</label>
-  {/if}
-  <label><input type="checkbox" bind:checked={keepOriginals} disabled={loading || working} /> Keep original disc files</label>
-  <small class="dim">
-    {keepOriginals
-      ? 'Originals move to a hidden .ecs-chd folder next to the new CHD.'
-      : 'The verified CHD replaces the original disc files.'}
-  </small>
-  <div>
-    <button type="submit" disabled={loading || working}>
-      {working ? (sourceId ? 'Converting…' : 'Saving…') : (sourceId ? 'Convert to CHD' : 'Save conversion settings')}
-    </button>
+<p class="dim">CHD is a compressed disc image. It turns a CD or DVD game's .bin/.cue or .iso files into one smaller file that emulators play directly, and usually takes noticeably less space.</p>
+{#if sourceId}
+  <form class="disc-conversion" onsubmit={(event) => { event.preventDefault(); void apply(); }}>
+    <label><input type="checkbox" bind:checked={keepOriginals} disabled={loading || working} /> Keep original disc files</label>
+    <small class="dim">{keepOriginals ? 'Originals move to a hidden .ecs-chd folder next to the new CHD.' : 'The verified CHD replaces the original disc files.'}</small>
+    <div><button type="submit" disabled={loading || working}>{working ? 'Converting…' : 'Convert to CHD'}</button></div>
+  </form>
+{:else}
+  <div class="disc-conversion">
+    <Switch
+      checked={enabled}
+      disabled={loading || working}
+      label="Compress discs after each folder check"
+      detail="Only discs that convert and verify cleanly are changed."
+      onchange={(value) => void save({ enabled: value, keepOriginals })}
+    />
+    <Switch
+      checked={keepOriginals}
+      disabled={loading || working}
+      label="Keep the original disc files"
+      detail={keepOriginals ? 'Originals move to a hidden .ecs-chd folder next to the new CHD.' : 'The verified CHD replaces the original files.'}
+      onchange={(value) => void save({ enabled, keepOriginals: value })}
+    />
   </div>
-  {#if failure}<p role="alert" class="problem">{failure}</p>{/if}
-  {#if message}<p role="status">{message}</p>{/if}
-</form>
+{/if}
+{#if failure}<p role="alert" class="problem">{failure}</p>{/if}
+{#if message}<p role="status">{message}</p>{/if}
 
 <style>
   .disc-conversion { display: grid; gap: .65rem; }

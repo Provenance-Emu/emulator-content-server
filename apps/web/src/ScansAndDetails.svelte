@@ -3,7 +3,7 @@
   import { ContentError } from '@ecs/client';
   import { onMount, untrack } from 'svelte';
   import type { ServerContext } from './lib/application';
-  import { automaticText, coverage, folderName, folderStatus, missingCount, overviewTotals } from './lib/library-overview';
+  import { automaticText, coverage, folderName, folderStatus, missingCount, overviewTotals, runningLookup, unavailableText } from './lib/library-overview';
   import { explain } from './lib/problems';
   import DiscConversion from './DiscConversion.svelte';
   import FolderOrganizationPolicy from './FolderOrganizationPolicy.svelte';
@@ -39,10 +39,7 @@
     if (requested && requested !== untrack(() => selectedJob)) untrack(() => showJob(requested));
   });
   let activityHeading = $state<HTMLHeadingElement>();
-  let folderPolicy = $state<{
-    kind: 'watch' | 'organization' | 'disc';
-    root: Pick<ContentRoot, 'id' | 'label' | 'libraryId'>;
-  } | null>(null);
+  let folderPolicy = $state<{ root: Pick<ContentRoot, 'id' | 'label' | 'libraryId'> } | null>(null);
   let cleanupLibrary = $state('');
   const cleanupScope = $derived<LibraryScope | null>(
     cleanupLibrary === 'unassigned'
@@ -120,17 +117,21 @@
 </script>
 
 {#if folderPolicy}
-  <Modal
-    title={folderPolicy.kind === 'watch' ? 'Folder watching' : folderPolicy.kind === 'disc' ? 'Disc compression (CHD)' : 'Automatic organization'}
-    onclose={() => (folderPolicy = null)}
-  >
-    {#if folderPolicy.kind === 'watch'}
-      <FolderWatchPolicy client={context.client} root={folderPolicy.root} {onrejected} />
-    {:else if folderPolicy.kind === 'disc'}
-      <DiscConversion client={context.client} rootId={folderPolicy.root.id} />
-    {:else}
-      <FolderOrganizationPolicy client={context.client} root={folderPolicy.root} {onrejected} />
-    {/if}
+  <Modal title={`Folder settings: ${folderName(folderPolicy.root.label)}`} onclose={() => (folderPolicy = null)}>
+    <div class="folder-settings">
+      <section aria-labelledby="folder-watch-heading">
+        <h3 id="folder-watch-heading">Watch for changes</h3>
+        <FolderWatchPolicy client={context.client} root={folderPolicy.root} {onrejected} />
+      </section>
+      <section aria-labelledby="folder-disc-heading">
+        <h3 id="folder-disc-heading">Disc compression (CHD)</h3>
+        <DiscConversion client={context.client} rootId={folderPolicy.root.id} />
+      </section>
+      <section aria-labelledby="folder-organize-heading">
+        <h3 id="folder-organize-heading">Automatic organization</h3>
+        <FolderOrganizationPolicy client={context.client} root={folderPolicy.root} {onrejected} />
+      </section>
+    </div>
   </Modal>
 {/if}
 
@@ -168,6 +169,7 @@
               {@const summary = summaries.find((entry) => entry.root.id === root.id)}
               {@const status = folderStatus(overview.automaticMatching, folder, summary)}
               {@const lookup = missingCount(folder) > 0}
+              {@const running = runningLookup(overview.folders, folder.rootId)}
               <tr>
                 <td class="scan-folder" title={folder.label}>
                   <strong>{folderName(folder.label)}</strong>
@@ -176,9 +178,12 @@
                 <td class="scan-status">
                   <span class="status-pill {status.tone}">{status.label}</span>
                   <small class="dim">
-                    {#if summary?.lastScanAt && summary.online !== false && summary.scanState !== 'pending'}Files checked {new Date(summary.lastScanAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}. {/if}{automaticText(overview.automaticMatching, folder)}
+                    {#if summary?.lastScanAt && summary.online !== false && summary.scanState !== 'pending'}Files checked {new Date(summary.lastScanAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}. {/if}{automaticText(overview.automaticMatching, folder, running && folderName(running.label))}
                   </small>
-                  {#if folder.unavailable}<small class="dim">{count(folder.unavailable)} offline or not downloaded.</small>{/if}
+                  {#if folder.unavailable}
+                    <small class="dim">{unavailableText(folder.unavailable, summary?.online)}</small>
+                    <button type="button" class="small" disabled={!!busy} aria-label={`Check files again in ${folder.label}`} onclick={() => void run('scan', folder.rootId)}>Check again</button>
+                  {/if}
                 </td>
                 <td class="numeric" data-label="Games">{count(folder.games)}</td>
                 {#each [['Details', folder.withDetails], ['Covers', folder.withCover]] as [name, part] (name)}
@@ -211,9 +216,7 @@
                         ...(typeof folder.automatic.jobId === 'string'
                           ? [{ label: 'View lookup activity', onselect: () => showJob(String(folder.automatic.jobId)) }]
                           : []),
-                        { label: 'Watch for changes…', detail: 'When the server rechecks this folder.', onselect: () => (folderPolicy = { kind: 'watch', root }) },
-                        { label: 'Organization…', detail: 'Rename and sort files automatically.', onselect: () => (folderPolicy = { kind: 'organization', root }) },
-                        { label: 'Disc compression (CHD)…', detail: 'Shrink CD and DVD images into one compressed file that emulators play directly.', onselect: () => (folderPolicy = { kind: 'disc', root }) },
+                        { label: 'Folder settings…', detail: 'Watch for changes, compress discs (CHD) and organize files.', onselect: () => (folderPolicy = { root }) },
                       ]}
                     />
                   </div>

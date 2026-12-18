@@ -2,6 +2,7 @@
   import type { ContentClient, ContentRoot, FolderWatchPolicy } from '@ecs/client';
   import { onDestroy, onMount } from 'svelte';
   import { explain } from './lib/problems';
+  import Switch from './components/Switch.svelte';
   let { client, root, onrejected }: {
     client: ContentClient; root: Pick<ContentRoot, 'id' | 'label'>; onrejected?: (status: 401 | 403) => void;
   } = $props();
@@ -40,14 +41,21 @@
   onMount(() => { void load(); });
   onDestroy(() => { disposed = true; revision++; });
 </script>
-<p>{root.label}</p>
-<p class="dim">Folder watching detects file changes and moves in this server folder and keeps the index up to date.</p>
-<p class="dim">Enable watching on both registered folders in the same library (or both unassigned) for reliable move detection in either direction. Periodic recovery scans catch missed events and provide a fallback when native watching is unavailable.</p>
-{#if busy}<p role="status">Updating watching settings…</p>{:else if policy}
-  <p role="status">{descriptions[policy.state]}</p>
-  {#if policy.lastScanAt}<p class="dim">Last automatic scan: {new Date(policy.lastScanAt).toLocaleString()}</p>{/if}
+<p><strong>{root.label}</strong></p>
+<p class="dim">The server notices files you add, change or move in this folder and updates the library on its own. It also rechecks now and then in case it missed something.</p>
+{#if policy}
+  <Switch
+    checked={policy.enabled}
+    disabled={busy}
+    label="Watch this folder for changes"
+    onchange={(enabled) => void setEnabled(enabled)}
+  />
+  <p class="dim" role="status">{busy ? 'Updating…' : descriptions[policy.state]}</p>
+  {#if policy.lastScanAt}<p class="dim">Last automatic check: {new Date(policy.lastScanAt).toLocaleString()}</p>{/if}
   {#if policy.warning}<p role="alert" class="problem">{policy.warning}</p>{/if}
-  <button type="button" onclick={() => void setEnabled(!policy?.enabled)}>{policy.enabled ? 'Turn off folder watching' : 'Enable folder watching'}</button>
+  <p class="dim">Tip: to catch files moved between folders, turn this on for every folder in the same library.</p>
+{:else if busy}<p role="status">Loading watching settings…</p>{/if}
+{#if failure}
+  <p role="alert" class="problem">{failure}</p>
+  <button type="button" disabled={busy} onclick={() => void load()}>Try again</button>
 {/if}
-{#if failure}<p role="alert" class="problem">{failure}</p>{/if}
-<button type="button" disabled={busy} onclick={() => void load()}>Refresh watching status</button>
