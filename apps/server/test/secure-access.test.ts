@@ -380,3 +380,23 @@ test('the address to open prefers one the server holds over a .local name made f
     alternatives: [],
   });
 });
+
+test('calls to open the secure address at the same time share one listener', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'ecs-secure-'));
+  const server = await openServer({ dataDir: dir, loginLimit: 50 });
+  try {
+    await server.app.listen({ host: '127.0.0.1', port: 0 });
+    const opened = await Promise.all([
+      server.holdSecureAddress({ host: '127.0.0.1', port: 0 }),
+      server.holdSecureAddress({ host: '127.0.0.1', port: 0 }),
+    ]);
+    assert.deepEqual(opened, [true, true]);
+    const secure = server.secureAddress();
+    assert.ok(secure);
+    assert.equal(await server.holdSecureAddress({ host: '127.0.0.1', port: 0 }), true);
+    assert.equal(server.secureAddress()?.port, secure.port);
+  } finally {
+    await server.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

@@ -203,6 +203,7 @@ export async function openServer(options: OpenServerOptions): Promise<{
   let loopback: import('node:http').Server | null = null;
   /** The host the secure listener was bound to, preferred when the certificate covers it. */
   let secureHost: string | undefined;
+  let secureOpening: Promise<boolean> | null = null;
   return {
     app,
     catalog,
@@ -217,14 +218,24 @@ export async function openServer(options: OpenServerOptions): Promise<{
      */
     holdSecureAddress: async (listen: { host: string; port: number }) => {
       if (context.secureAccess) return true;
-      secureHost = listen.host.replace(/^\[|\]$/g, '').toLowerCase();
-      context.secureAccess = await holdSecureListener(app, {
-        dataDir,
-        label: context.catalog.server().displayName,
-        host: listen.host,
-        port: listen.port,
-      });
-      return context.secureAccess !== null;
+      // Calls made while one is opening share it, so a second listener is never bound and lost.
+      if (!secureOpening) {
+        secureHost = listen.host.replace(/^\[|\]$/g, '').toLowerCase();
+        secureOpening = holdSecureListener(app, {
+          dataDir,
+          label: context.catalog.server().displayName,
+          host: listen.host,
+          port: listen.port,
+        })
+          .then((listener) => {
+            context.secureAccess = listener;
+            return listener !== null;
+          })
+          .finally(() => {
+            secureOpening = null;
+          });
+      }
+      return secureOpening;
     },
     secureAddress: () => {
       const secure = context.secureAccess;
