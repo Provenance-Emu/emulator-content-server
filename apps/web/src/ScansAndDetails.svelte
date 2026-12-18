@@ -46,9 +46,19 @@
   let started = $state(0);
   // The status bar's "to review" opens straight onto that run.
   let selectedJob = $state<string | undefined>($reviewRequest ?? undefined);
+  // The run list may have moved to another run since, so each new request opens its run again.
+  // The list clears the request once it shows that run; the one this page opened with is already shown.
+  let handledRequest = untrack(() => $reviewRequest);
   $effect(() => {
     const requested = $reviewRequest;
-    if (requested && requested !== untrack(() => selectedJob)) untrack(() => showJob(requested));
+    if (!requested) {
+      handledRequest = null;
+      return;
+    }
+    if (requested !== handledRequest) {
+      handledRequest = requested;
+      untrack(() => showJob(requested));
+    }
   });
   let activityHeading = $state<HTMLHeadingElement>();
   let folderPolicy = $state<{
