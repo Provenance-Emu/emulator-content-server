@@ -46,7 +46,7 @@ test('a folder belongs to the drive its path is on', () => {
   assert.equal(volumeName('\\\\studio\\roms\\gba'), 'roms');
 });
 
-test('the summary counts only the newest run for each folder', () => {
+test('every finished run counts toward review; only the newest run counts as running', () => {
   const summary = summarize(
     [
       job({ id: 'old', review: 27, createdAt: ago(3_600_000) }),
@@ -64,13 +64,17 @@ test('the summary counts only the newest run for each folder', () => {
     [],
     NOW,
   );
-  assert.equal(summary.review, 17, 'the superseded run and the running run are left out');
-  assert.equal(summary.reviewJobId, 'lib');
+  assert.equal(
+    summary.review,
+    44,
+    'earlier runs keep their games waiting; the running run is left out',
+  );
+  assert.equal(summary.reviewJobId, 'old');
   assert.deepEqual(summary.running.map((j) => j.id).sort(), ['busy', 'scan']);
   assert.deepEqual(summary.stalled, []);
 });
 
-test('a paused run or one that stopped moving is stuck', () => {
+test('a paused run is stopped; a quiet run is still running', () => {
   const summary = summarize(
     [
       job({ id: 'paused', state: 'interrupted' }),
@@ -86,8 +90,16 @@ test('a paused run or one that stopped moving is stuck', () => {
     [],
     NOW,
   );
-  assert.deepEqual(summary.stalled.map((j) => j.id).sort(), ['paused', 'quiet']);
-  assert.deepEqual(summary.running, []);
+  assert.deepEqual(
+    summary.stalled.map((j) => j.id),
+    ['paused'],
+    "a long scan that hasn't reported progress is never offered for restart",
+  );
+  assert.deepEqual(
+    summary.running.map((j) => j.id),
+    ['quiet'],
+  );
+  assert.deepEqual(summary.quiet, ['quiet']);
 });
 
 test('a drive is offline only when every folder on it is', () => {
@@ -112,6 +124,76 @@ test('a drive is offline only when every folder on it is', () => {
   );
 });
 
+test('drives with the same name stay apart', () => {
+  const summary = summarize(
+    [],
+    [
+      root('a', '/media/alice/Games/snes', true),
+      root('b', '/media/bob/Games/gba', false),
+      root('c', '\\\\studio\\roms\\gba', true),
+    ],
+    NOW,
+  );
+  assert.deepEqual(
+    summary.volumes.map((v) => [v.name, v.online]),
+    [
+      ['Games (bob)', false],
+      ['Games (alice)', true],
+      ['roms', true],
+    ],
+  );
+});
+
+test('runs older than the first page still count', async () => {
+  const pages: Record<string, { jobs: LibraryJob[]; nextCursor: string | null }> = {
+    first: { jobs: [job({ id: 'new', scope: { rootId: 'r1' } })], nextCursor: 'p2' },
+    p2: { jobs: [job({ id: 'old', scope: { rootId: 'r2' }, review: 4 })], nextCursor: null },
+  };
+  const bar = createStatusBar(
+    {
+      async libraryJobs(query: { cursor?: string }) {
+        return pages[query.cursor ?? 'first'];
+      },
+      async rootSummaries() {
+        return { items: [] };
+      },
+    } as never,
+    { storage: { getItem: () => null, setItem: () => undefined } },
+  );
+  await bar.refresh();
+  assert.equal(get(bar).summary?.review, 4);
+  bar.stop();
+});
+
+test("blocked browser storage doesn't stop the bar", async () => {
+  const bar = createStatusBar(
+    {
+      async libraryJobs() {
+        return { jobs: [], nextCursor: null };
+      },
+      async rootSummaries() {
+        return { items: [] };
+      },
+    } as never,
+    {
+      storage: {
+        getItem: () => {
+          throw new Error('blocked');
+        },
+        setItem: () => {
+          throw new Error('blocked');
+        },
+      },
+    },
+  );
+  assert.equal(get(bar).autoResume, true);
+  bar.setAutoResume(false);
+  assert.equal(get(bar).autoResume, false);
+  await bar.refresh();
+  assert.ok(get(bar).summary);
+  bar.stop();
+});
+
 test('every paused run is restarted, one after another', async () => {
   let jobs = [
     job({ id: 'one', scope: { rootId: 'r1' }, state: 'interrupted' }),
@@ -132,9 +214,6 @@ test('every paused run is restarted, one after another', async () => {
           j.id === id ? job({ ...j, state: 'running', updatedAt: new Date().toISOString() }) : j,
         );
         return { job: jobs.find((j) => j.id === id) as LibraryJob };
-      },
-      async cancelLibraryJob() {
-        throw new Error('not stuck');
       },
     } as never,
     { storage: { getItem: () => null, setItem: () => undefined } },
@@ -162,10 +241,6 @@ test('the bar warns when a drive drops off and restarts a paused run once', asyn
       async resumeLibraryJob(id: string) {
         calls.push(`resume ${id}`);
         jobs = [job({ id, state: 'running', updatedAt: new Date().toISOString() })];
-        return { job: jobs[0] as LibraryJob };
-      },
-      async cancelLibraryJob(id: string) {
-        calls.push(`cancel ${id}`);
         return { job: jobs[0] as LibraryJob };
       },
     } as never,

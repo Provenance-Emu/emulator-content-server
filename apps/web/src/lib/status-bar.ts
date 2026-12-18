@@ -8,13 +8,22 @@ import { explain } from './problems.js';
  * drives are connected, read every few seconds while the page is open.
  */
 
-/** A running job that has not moved for this long is shown as stuck. */
+/**
+ * A running job that has not moved for this long gets a note. It isn't treated as stopped: one
+ * folder scan or one lookup can take longer than this and still be healthy.
+ */
 export const STALL_MS = 10 * 60_000;
 const POLL_MS = 15_000;
+/** Jobs read per page, and the most pages read, so older folders aren't lost behind new runs. */
+const JOB_PAGE = 50;
+const JOB_PAGES = 4;
 const AUTO_RESUME_KEY = 'ecs.status.autoResume';
 
 export interface Volume {
-  /** The drive's name, or "This computer" for folders on the system drive. */
+  /**
+   * The drive's name, or "This computer" for folders on the system drive. Two drives with the
+   * same name get their owner or server added, so each shows on its own.
+   */
   name: string;
   folders: ContentRootSummary[];
   online: boolean;
@@ -22,8 +31,11 @@ export interface Volume {
 
 export interface StatusSummary {
   running: LibraryJob[];
+  /** Running jobs that haven't reported progress for a while; still running, not stopped. */
+  quiet: string[];
+  /** Paused runs, which can be restarted. */
   stalled: LibraryJob[];
-  /** Games waiting for a decision across the latest look-up for each folder or library. */
+  /** Games waiting for a decision across every finished look-up the server still keeps. */
   review: number;
   /** The run to open for review: the one with the most games waiting. */
   reviewJobId: string | null;
@@ -37,18 +49,35 @@ const time = (iso: string) => {
   return Number.isNaN(at) ? 0 : at;
 };
 
-/** The drive a server folder lives on, from its path. */
-export function volumeName(path: string): string {
+/**
+ * The drive a server folder lives on, from its path: a key that tells drives apart, the name
+ * to show, and the user or server it belongs to when the path says.
+ */
+export function volumeOf(path: string): { key: string; name: string; owner: string | null } {
   const mac = /^\/Volumes\/([^/]+)/.exec(path);
-  if (mac?.[1]) return mac[1];
-  const linux =
-    /^\/(?:media|run\/media)\/[^/]+\/([^/]+)/.exec(path) ?? /^\/mnt\/([^/]+)/.exec(path);
-  if (linux?.[1]) return linux[1];
+  if (mac?.[1]) return { key: mac[0], name: mac[1], owner: null };
+  const media = /^\/(?:media|run\/media)\/([^/]+)\/([^/]+)/.exec(path);
+  if (media?.[1] && media[2]) return { key: media[0], name: media[2], owner: media[1] };
+  const mnt = /^\/mnt\/([^/]+)/.exec(path);
+  if (mnt?.[1]) return { key: mnt[0], name: mnt[1], owner: null };
   const windows = /^([A-Za-z]):[\\/]/.exec(path);
-  if (windows?.[1] && windows[1].toUpperCase() !== 'C') return `${windows[1].toUpperCase()}:`;
+  if (windows?.[1] && windows[1].toUpperCase() !== 'C') {
+    const name = `${windows[1].toUpperCase()}:`;
+    return { key: name, name, owner: null };
+  }
   const share = /^\\\\([^\\]+)\\([^\\]+)/.exec(path);
-  if (share?.[2]) return share[2];
-  return 'This computer';
+  if (share?.[1] && share[2])
+    return {
+      key: `\\\\${share[1].toLowerCase()}\\${share[2].toLowerCase()}`,
+      name: share[2],
+      owner: share[1],
+    };
+  return { key: '', name: 'This computer', owner: null };
+}
+
+/** The name of the drive a server folder lives on. */
+export function volumeName(path: string): string {
+  return volumeOf(path).name;
 }
 
 export function summarize(
@@ -56,7 +85,8 @@ export function summarize(
   roots: ContentRootSummary[],
   now = Date.now(),
 ): StatusSummary {
-  // Only the newest run for each kind and scope counts; an older run was superseded.
+  // For running and stopped work, only the newest run for each kind and scope counts; an older
+  // run was superseded.
   const latest = new Map<string, LibraryJob>();
   for (const job of jobs) {
     const key = scopeKey(job);
@@ -64,16 +94,16 @@ export function summarize(
     if (!seen || time(job.createdAt) > time(seen.createdAt)) latest.set(key, job);
   }
   const current = [...latest.values()].sort((a, b) => time(b.createdAt) - time(a.createdAt));
-  const stuck = (job: LibraryJob) =>
-    job.state === 'interrupted' ||
-    (job.state === 'running' && now - time(job.updatedAt) > STALL_MS);
-  const running = current.filter(
-    (job) => (job.state === 'running' || job.state === 'queued') && !stuck(job),
-  );
-  const stalled = current.filter(stuck);
+  const running = current.filter((job) => job.state === 'running' || job.state === 'queued');
+  const quiet = running
+    .filter((job) => job.state === 'running' && now - time(job.updatedAt) > STALL_MS)
+    .map((job) => job.id);
+  const stalled = current.filter((job) => job.state === 'interrupted');
+  // Every finished look-up keeps its own games waiting until they're decided in that run, so
+  // each run counts, including earlier runs and automatic batches for the same folder.
   let review = 0;
   let reviewJob: LibraryJob | null = null;
-  for (const job of current) {
+  for (const job of jobs) {
     if (
       job.kind !== 'match' ||
       job.state === 'running' ||
@@ -84,28 +114,30 @@ export function summarize(
     review += job.review;
     if (!reviewJob || job.review > reviewJob.review) reviewJob = job;
   }
-  const byName = new Map<string, Volume>();
+  const byKey = new Map<string, Volume & { owner: string | null; key: string }>();
   for (const root of roots) {
-    const name = volumeName(root.root.path);
-    const volume = byName.get(name) ?? { name, folders: [], online: true };
+    const { key, name, owner } = volumeOf(root.root.path);
+    const volume = byKey.get(key) ?? { key, name, owner, folders: [], online: true };
     volume.folders.push(root);
     // A drive is offline when every folder on it is; unknown counts as online.
     volume.online = volume.folders.some((folder) => folder.online !== false);
-    byName.set(name, volume);
+    byKey.set(key, volume);
   }
-  const volumes = [...byName.values()].sort(
-    (a, b) => Number(a.online) - Number(b.online) || a.name.localeCompare(b.name),
-  );
-  return { running, stalled, review, reviewJobId: reviewJob?.id ?? null, volumes };
+  const named = new Map<string, number>();
+  for (const volume of byKey.values()) named.set(volume.name, (named.get(volume.name) ?? 0) + 1);
+  const volumes: Volume[] = [...byKey.values()].map(({ key, name, owner, folders, online }) => ({
+    name: (named.get(name) ?? 0) > 1 ? `${name} (${owner ?? key})` : name,
+    folders,
+    online,
+  }));
+  volumes.sort((a, b) => Number(a.online) - Number(b.online) || a.name.localeCompare(b.name));
+  return { running, quiet, stalled, review, reviewJobId: reviewJob?.id ?? null, volumes };
 }
 
 /** Asks the scans page to open quick review for this run. */
 export const reviewRequest = writable<string | null>(null);
 
-type Client = Pick<
-  ContentClient,
-  'libraryJobs' | 'rootSummaries' | 'resumeLibraryJob' | 'cancelLibraryJob'
->;
+type Client = Pick<ContentClient, 'libraryJobs' | 'rootSummaries' | 'resumeLibraryJob'>;
 
 export interface StatusBarState {
   summary: StatusSummary | null;
@@ -124,11 +156,11 @@ export function createStatusBar(
     storage?: Pick<Storage, 'getItem' | 'setItem'>;
   } = {},
 ) {
-  const storage = hooks.storage ?? globalThis.localStorage;
+  const storage = hooks.storage ?? browserStorage();
   let state: StatusBarState = {
     summary: null,
     lost: [],
-    autoResume: storage?.getItem(AUTO_RESUME_KEY) !== 'off',
+    autoResume: readSetting(storage) !== 'off',
     resumed: [],
     busy: null,
     failure: null,
@@ -148,12 +180,9 @@ export function createStatusBar(
     if (!live || loading) return;
     loading = true;
     try {
-      const [jobs, roots] = await Promise.all([
-        client.libraryJobs({ limit: 30 }),
-        client.rootSummaries(),
-      ]);
+      const [jobs, roots] = await Promise.all([recentJobs(), client.rootSummaries()]);
       if (!live) return;
-      const summary = summarize(jobs.jobs, roots.items);
+      const summary = summarize(jobs, roots.items);
       const before = state.summary?.volumes ?? [];
       const wasOnline = new Set(before.filter((v) => v.online).map((v) => v.name));
       const offline = new Set(summary.volumes.filter((v) => !v.online).map((v) => v.name));
@@ -186,12 +215,24 @@ export function createStatusBar(
     }
   }
 
-  /** Starts a stopped or stuck job again. A stuck running job is cancelled first. */
+  /** Reads several pages of runs, so folders with older runs still show. */
+  async function recentJobs() {
+    const jobs: LibraryJob[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < JOB_PAGES; page++) {
+      const result = await client.libraryJobs({ limit: JOB_PAGE, ...(cursor ? { cursor } : {}) });
+      jobs.push(...result.jobs);
+      if (!result.nextCursor) break;
+      cursor = result.nextCursor;
+    }
+    return jobs;
+  }
+
+  /** Starts a paused job again. */
   async function resume(job: LibraryJob, automatic = false) {
     if (state.busy) return;
     update({ busy: job.id, failure: null });
     try {
-      if (job.state === 'running') await client.cancelLibraryJob(job.id);
       await client.resumeLibraryJob(job.id);
       if (automatic) update({ resumed: [...state.resumed.filter((id) => id !== job.id), job.id] });
     } catch (error) {
@@ -219,7 +260,11 @@ export function createStatusBar(
     refresh: load,
     resume,
     setAutoResume(on: boolean) {
-      storage?.setItem(AUTO_RESUME_KEY, on ? 'on' : 'off');
+      try {
+        storage?.setItem(AUTO_RESUME_KEY, on ? 'on' : 'off');
+      } catch {
+        // Blocked storage keeps the choice for this visit only.
+      }
       update({ autoResume: on });
     },
     dismiss(name: string) {
@@ -229,3 +274,20 @@ export function createStatusBar(
   };
 }
 export type StatusBarController = ReturnType<typeof createStatusBar>;
+
+/** The browser's storage, or nothing when the browser blocks it. */
+function browserStorage(): Pick<Storage, 'getItem' | 'setItem'> | undefined {
+  try {
+    return globalThis.localStorage;
+  } catch {
+    return undefined;
+  }
+}
+
+function readSetting(storage: Pick<Storage, 'getItem'> | undefined) {
+  try {
+    return storage?.getItem(AUTO_RESUME_KEY) ?? null;
+  } catch {
+    return null;
+  }
+}
