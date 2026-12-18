@@ -741,7 +741,10 @@ export class CatalogDatabase {
     next: BrowsePosition | null;
     systemCounts: { systemId: string; count: number }[];
   } {
-    return this.transaction(() => {
+    // Browsing only reads, so it holds no write lock: a snapshot rebuilt on each revalidation
+    // would otherwise keep scans and uploads waiting. One read transaction still gives every
+    // query here the same view of the library.
+    return this.readTransaction(() => {
       const keys = browseKeys(this.db, input);
       const more = !input.played && !input.all && keys.length > input.limit;
       const selected = input.all ? keys : keys.slice(0, input.limit);
@@ -3555,6 +3558,19 @@ export class CatalogDatabase {
 
   private itemRow(id: string): ItemRow | undefined {
     return this.one<ItemRow>('SELECT * FROM items WHERE id = ?', id);
+  }
+
+  /** A consistent read: a deferred transaction, which takes no write lock unless it writes. */
+  private readTransaction<T>(fn: () => T): T {
+    this.db.exec('BEGIN');
+    try {
+      const value = fn();
+      this.db.exec('COMMIT');
+      return value;
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
   }
 
   private transaction<T>(fn: () => T): T {

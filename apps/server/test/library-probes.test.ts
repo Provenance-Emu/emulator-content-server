@@ -759,3 +759,114 @@ test('a snapshot lists files local again once their folder answers', async () =>
     await f.dispose();
   }
 });
+
+test('a snapshot stops offering linked copies whose folder is offline, and offers them again', async () => {
+  let files = 0;
+  let roots = 0;
+  let online = true;
+  const f = await harness({
+    root: async () => {
+      roots++;
+      return { online, medium: 'internal' };
+    },
+    file: async () => {
+      files++;
+      return { availability: 'local', size: 1, blocks: 1 };
+    },
+  });
+  try {
+    // A folder holding only files linked to games: none of them is listed as a row of its own.
+    const path = join(f.base, 'linked-only');
+    await mkdir(path);
+    const root = f.catalog.createContentRoot({
+      path,
+      label: 'Linked',
+      libraryId: f.library.id,
+      actorId: f.owner.id,
+    });
+    const single = f.item('Single');
+    const discs = f.item('Discs');
+    for (const name of ['single.nes', 'discs.cue', 'discs.bin'])
+      await writeFile(join(path, name), 'x');
+    f.catalog.applyInspection({
+      rootId: root.id,
+      actorId: f.owner.id,
+      online: true,
+      files: [
+        { relativePath: 'single.nes' },
+        { relativePath: 'discs.cue', groupMembers: ['discs.cue', 'discs.bin'] },
+        { relativePath: 'discs.bin', groupAnchor: 'discs.cue' },
+      ].map((file) => ({
+        displayName: file.relativePath,
+        kind: 'rom' as const,
+        systemId: 'com.provenance.nes',
+        size: 1,
+        blocks: 1,
+        availability: 'local' as const,
+        groupAnchor: null,
+        groupError: null,
+        ...file,
+      })),
+    });
+    const byPath = new Map(f.catalog.listSources(root.id).map((s) => [s.relativePath, s]));
+    f.catalog.linkGameSource(byPath.get('single.nes')?.id ?? '', single.id, f.owner.id);
+    f.catalog.linkGameSource(byPath.get('discs.cue')?.id ?? '', discs.id, f.owner.id);
+
+    const url = `/api/v1/browse/snapshot?libraryId=${f.library.id}&includeRomDownload=true`;
+    const read = async () => {
+      const response = await f.app.inject({ url });
+      assert.equal(response.statusCode, 200, response.body);
+      const items = response.json().items as {
+        entityType: string;
+        id: string;
+        romDownload?: { linkedSource?: { filename: string } };
+      }[];
+      assert.ok(items.every((entry) => entry.entityType === 'item'));
+      return {
+        etag: response.headers.etag,
+        linked: Object.fromEntries(
+          items.map((entry) => [entry.id, entry.romDownload?.linkedSource?.filename ?? null]),
+        ),
+      };
+    };
+    const offered = { [single.id]: 'single.nes', [discs.id]: 'discs.cue' };
+    const first = await read();
+    assert.deepEqual(first.linked, offered);
+    assert.equal(roots, 1, 'the linked files’ folder is checked once');
+    assert.equal(files, 0);
+
+    // The folder goes away after its last scan: its copies are no longer offered.
+    online = false;
+    const away = await read();
+    assert.deepEqual(away.linked, { [single.id]: null, [discs.id]: null });
+    assert.notEqual(away.etag, first.etag);
+    assert.equal(files, 0);
+    const stored = f.catalog
+      .listContentRootSummaries({ actor: f.actor, libraryId: f.library.id })
+      .find((row) => row.id === root.id);
+    assert.equal(stored?.availability, 'offline');
+
+    // Back, with its last scan still local: offered again without checking each file.
+    online = true;
+    assert.deepEqual(await read(), first);
+    assert.equal(files, 0);
+
+    // Back after something marked its files offline: each is checked once and kept local.
+    online = false;
+    f.catalog.markRootOffline(root.id);
+    assert.deepEqual((await read()).linked, away.linked);
+    online = true;
+    assert.deepEqual(await read(), first);
+    assert.equal(files, 3);
+    for (const source of f.catalog.listSources(root.id))
+      assert.equal(source.availability, 'local', source.relativePath);
+    const revalidated = await f.app.inject({
+      url,
+      headers: { 'if-none-match': first.etag ?? '' },
+    });
+    assert.equal(revalidated.statusCode, 304);
+    assert.equal(files, 3);
+  } finally {
+    await f.dispose();
+  }
+});

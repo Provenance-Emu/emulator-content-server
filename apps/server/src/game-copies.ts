@@ -50,20 +50,28 @@ export interface LinkedCopy {
   sizeBytes: number;
 }
 
+/** The linked files that may stand in for each game's ROM, read before any disk is checked. */
+export interface LinkedCandidates {
+  games: { itemId: string; sources: SourceFileRecord[] }[];
+  /** Each candidate's disc set, as sourceGroup reads it. */
+  groups: Map<string, SourceFileRecord[]>;
+}
+
 /**
- * For each game, the first linked file that gameCopies(context, actor, id, false) lists as a
- * local source copy, decided the same way but read for many games in a few queries, not several
- * per game: a whole-library snapshot can hold thousands. A game without one is left out.
+ * Phase one of choosing each game's linked local copy: the linked files gameCopies(context, actor,
+ * id, false) would consider, and their disc sets, read for many games in a few queries, not
+ * several per game: a whole-library snapshot can hold thousands. It reads only the database, so a
+ * caller can check the folders these files live in before pickLinkedCopies decides.
  */
-export function localLinkedCopies(
+export function linkedCopyCandidates(
   context: ServerContext,
   actor: Actor,
   items: readonly ItemRecord[],
-): Map<string, LinkedCopy> {
+): LinkedCandidates {
   const { catalog } = context;
   const readable = sourceReader(context, actor);
   const linked = catalog.gameSourceCopiesFor(items.map((item) => item.id));
-  const candidates = items.map((item) => ({
+  const games = items.map((item) => ({
     itemId: item.id,
     sources: (linked.get(item.id) ?? []).filter(
       (source) =>
@@ -72,13 +80,41 @@ export function localLinkedCopies(
         extension(source.relativePath) !== '',
     ),
   }));
-  const groups = catalog.sourceGroupsFor(candidates.flatMap((candidate) => candidate.sources));
+  const groups = catalog.sourceGroupsFor(games.flatMap((game) => game.sources));
+  return { games, groups };
+}
+
+/** Every file a pick reads: each candidate and the members of its disc set, once each. */
+export function linkedCandidateFiles(candidates: LinkedCandidates): SourceFileRecord[] {
+  const files = new Map<string, SourceFileRecord>();
+  for (const { sources } of candidates.games)
+    for (const source of sources)
+      for (const file of [source, ...(candidates.groups.get(source.id) ?? [])])
+        files.set(file.id, file);
+  return [...files.values()];
+}
+
+/**
+ * Phase two: for each game, the first candidate that gameCopies lists as a local source copy,
+ * decided the same way, with each file's availability and size as `live` reports them (a file in
+ * a folder that is offline now is offline, whatever its last scan found). A game without one is
+ * left out.
+ */
+export function pickLinkedCopies(
+  candidates: LinkedCandidates,
+  live: (source: SourceFileRecord) => Pick<SourceFileRecord, 'availability' | 'size'>,
+): Map<string, LinkedCopy> {
   const copies = new Map<string, LinkedCopy>();
-  for (const { itemId, sources } of candidates)
+  for (const { itemId, sources } of candidates.games)
     for (const source of sources) {
-      const copy = settled(source, groups.get(source.id) ?? [source], false, {
-        availability: source.availability,
-        sizeBytes: source.size,
+      const members = (candidates.groups.get(source.id) ?? [source]).map((member) => ({
+        ...member,
+        ...live(member),
+      }));
+      const now = live(source);
+      const copy = settled(source, members, false, {
+        availability: now.availability,
+        sizeBytes: now.size,
       });
       if (copy.availability !== 'local') continue;
       copies.set(itemId, {

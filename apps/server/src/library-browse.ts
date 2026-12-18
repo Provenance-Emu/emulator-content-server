@@ -1,12 +1,18 @@
 import { createHash } from 'node:crypto';
 import { authorize } from '@ecs/auth';
 import type { BrowseRecord, BrowseSelection } from '@ecs/database';
-import { type Actor, DomainError, type ItemRecord } from '@ecs/domain';
+import {
+  type Actor,
+  type ContentRootRecord,
+  DomainError,
+  type ItemRecord,
+  type SourceFileRecord,
+} from '@ecs/domain';
 import { decodeBrowseCursor, encodeBrowseCursor } from '@ecs/protocol';
 import { probeFile, probeRoot, resolveInside } from '@ecs/storage';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { ServerContext } from './context.js';
-import { localLinkedCopies } from './game-copies.js';
+import { linkedCandidateFiles, linkedCopyCandidates, pickLinkedCopies } from './game-copies.js';
 import {
   type AccessReader,
   assetDecision,
@@ -247,12 +253,30 @@ export function registerLibraryBrowse(
     const sourceRows = page.items.filter(
       (row): row is Extract<BrowseRecord, { entityType: 'source' }> => row.entityType === 'source',
     );
-    // Each folder once, however many of its files are listed.
+    // A game with no ROM file of its own offers a linked local copy instead, as its copies list
+    // it, read for every such game at once rather than game by game. Its candidates are read
+    // first, so the folders they live in are checked below with the listed files' folders.
+    const linkedCandidates = linkedCopyCandidates(
+      context,
+      actor,
+      page.items.flatMap((row) =>
+        row.entityType === 'item' &&
+        row.romDownload &&
+        row.romDownload.romFileCount === 0 &&
+        !row.romDownload.requiresSystemFiles
+          ? [row.item]
+          : [],
+      ),
+    );
+    const linkedFiles = linkedCandidateFiles(linkedCandidates);
+    // Each folder once, however many of its files are listed or linked.
     const roots = new Map(
-      [...new Set(sourceRows.map((row) => row.source.rootId))].map((id) => [
-        id,
-        catalog.getContentRoot(id),
-      ]),
+      [
+        ...new Set([
+          ...sourceRows.map((row) => row.source.rootId),
+          ...linkedFiles.map((source) => source.rootId),
+        ]),
+      ].map((id) => [id, catalog.getContentRoot(id)]),
     );
     const rootChecks = new Map<string, Awaited<ReturnType<typeof probeRoot>>>();
     const rootMedia = new Map<string, string | null>();
@@ -279,6 +303,30 @@ export function registerLibraryBrowse(
         catalog.recordRootCheck({ rootId: id, availability: 'offline', medium });
       }
     });
+    // A file in a folder that just answered, checked on disk and its record kept up to date.
+    const probeSource = async (
+      source: SourceFileRecord,
+      root: ContentRootRecord,
+      check: Awaited<ReturnType<typeof probeRoot>>,
+    ): Promise<Pick<SourceFileRecord, 'availability' | 'size' | 'blocks'>> => {
+      let full: string;
+      try {
+        full = await resolveInside(root.path, source.relativePath, { pinnedRoot: true });
+      } catch {
+        const gone = {
+          availability: 'offline' as const,
+          size: source.size,
+          blocks: source.blocks,
+        };
+        catalog.updateSourcePresence(source.id, gone);
+        return gone;
+      }
+      const live = await probes.file(full, check.medium, true);
+      catalog.updateSourcePresence(source.id, live);
+      return live;
+    };
+    // What each file checked here was found to be, for the linked copies below.
+    const checked = new Map<string, Pick<SourceFileRecord, 'availability' | 'size'>>();
     const sources = new Map<string, unknown>();
     await bounded(sourceRows, async ({ source }) => {
       const root = roots.get(source.rootId);
@@ -296,19 +344,8 @@ export function registerLibraryBrowse(
         // A page checks each of its files. Inside a folder that answered just now, a snapshot
         // keeps what the last scan found, and checks only the files last seen offline (by a page,
         // a download or a scan), which would otherwise stay listed offline once they are back.
-        let full: string | null = null;
-        try {
-          full = await resolveInside(root.path, source.relativePath, { pinnedRoot: true });
-        } catch {
-          availability = 'offline';
-          catalog.updateSourcePresence(source.id, { availability, size, blocks: source.blocks });
-        }
-        if (full) {
-          const live = await probes.file(full, check.medium, true);
-          availability = live.availability;
-          size = live.size;
-          catalog.updateSourcePresence(source.id, live);
-        }
+        ({ availability, size } = await probeSource(source, root, check));
+        checked.set(source.id, { availability, size });
       }
       sources.set(source.id, {
         id: source.id,
@@ -338,19 +375,26 @@ export function registerLibraryBrowse(
     const access = cachedAccess(catalog, actor, [
       ...new Set(page.items.flatMap((row) => (row.entityType === 'source' ? [] : [row.item.id]))),
     ]);
-    // A game with no ROM file of its own offers a linked local copy instead, as its copies list
-    // it, read for every such game at once rather than game by game.
-    const linkedCopies = localLinkedCopies(
-      context,
-      actor,
-      page.items.flatMap((row) =>
-        row.entityType === 'item' &&
-        row.romDownload &&
-        row.romDownload.romFileCount === 0 &&
-        !row.romDownload.requiresSystemFiles
-          ? [row.item]
-          : [],
+    // Inside a folder that answered just now, a linked file keeps what its last scan found, as a
+    // snapshot's listed files do, unless it was last seen offline: that one is checked, so a
+    // folder's copies come back with it. In a folder that did not answer, every copy is offline.
+    await bounded(
+      linkedFiles.filter(
+        (source) =>
+          source.availability === 'offline' &&
+          !checked.has(source.id) &&
+          rootChecks.get(source.rootId)?.online,
       ),
+      async (source) => {
+        const root = roots.get(source.rootId);
+        const check = rootChecks.get(source.rootId);
+        if (root && check) checked.set(source.id, await probeSource(source, root, check));
+      },
+    );
+    const linkedCopies = pickLinkedCopies(linkedCandidates, (source) =>
+      rootChecks.get(source.rootId)?.online
+        ? (checked.get(source.id) ?? { availability: source.availability, size: source.size })
+        : { availability: 'offline', size: source.size },
     );
     return {
       items: page.items.map((row) => {
