@@ -11,6 +11,8 @@
   import MatchingPanel from './MatchingPanel.svelte';
   import LibraryCleanup from './LibraryCleanup.svelte';
   import Icon from './components/Icon.svelte';
+  import FastReview from './components/FastReview.svelte';
+  import { createFastReview, type FastReviewController } from './lib/fast-review';
   let cleanup=$state(false),cleanupButton:HTMLButtonElement|undefined=$state();
   let {context,scope,onchanged,libraries=[],roots=[],folders=[],initialJobId}:{context:ServerContext;scope:LibraryJobScope;onchanged:()=>void;libraries?:Library[];roots?:ContentRootSummary[];folders?:LibraryOverviewFolder[];initialJobId?:string}=$props();
   // Cleanup proposals belong to one library; the all-libraries view leaves them out.
@@ -32,6 +34,30 @@
   let registryFailure=$state<string|null>(null),ready=$state(false),reviewing=$state<LibraryJobItem|null>(null);
   let filter=$state('review');
   let reviewBusy=$state(false);
+  // Fast review: suggestions for every game that needs a decision load in the background as soon
+  // as the results show, so opening it shows the best match for each game straight away.
+  let fast=$state(false),fromFast=$state(false),fastReview=$state<FastReviewController|null>(null),fastJob='';
+  const reviewItems=$derived($controller.items.filter(item=>item.status==='review'));
+  const optionsFor=(item:LibraryJobItem)=>({...(selected?.options??{}),checksum:item.source?canAttemptChecksum(item.source):false});
+  $effect(()=>{
+    const job=selected;
+    const want=job&&job.kind==='match'&&job.review>0&&!['queued','running'].includes(job.state)?job.id:'';
+    // Keep the same job's review open when its last game is decided.
+    if(want===fastJob||(!want&&job?.id===fastJob))return;
+    untrack(()=>{fastReview?.dispose();fastJob=want;fast=false;fastReview=want?createFastReview(context.client,want,optionsFor,{changed:onchanged}):null;});
+  });
+  $effect(()=>{const items=reviewItems;const review=fastReview;if(review&&items.length)untrack(()=>review.preload(items));});
+  onMount(()=>()=>fastReview?.dispose());
+  async function openFast(){
+    if(filter!=='review'){filter='review';await controller.filter('review');}
+    fast=true;
+    // Every game waiting for a decision, not only the first page.
+    // A page can come back empty when a refresh replaced it meanwhile, so only stop after a few.
+    let stalls=0;
+    while($controller.nextCursor&&fast&&!$controller.failure&&stalls<3){const before=$controller.items.length;await controller.more();if($controller.items.length!==before)stalls=0;else if(++stalls<3)await new Promise(r=>setTimeout(r,300));}
+  }
+  // The reviewed marks go out before the results are read again, so the list shows them.
+  async function closeFast(){fast=false;await fastReview?.finish();void controller.refresh();}
   const selected=$derived($controller.jobs.find(job=>job.id===$controller.selectedId));
   const active=$derived(selected&&['queued','running'].includes(selected.state));
   const canMatch=$derived(ready&&plugins.some(p=>p.kind==='provider'&&providerIds.includes(p.id)&&(!p.network||online)));
@@ -58,6 +84,11 @@
   async function start(kind:'scan'|'match',refreshCatalogs=false){reviewing=null;await controller.start(kind,kind==='match'?{online,...(providerIds.length===plugins.filter(p=>p.kind==='provider').length?{}:{providerIds}),...(managerId==='org.ecs.matches'?{}:{managerId}),checksum:true,allowExactNames,...(refreshCatalogs?{refreshCatalogs:true}:{})}:{});await controller.filter(filter);}
   async function nextReview(done:boolean) {
     if(!reviewing||reviewBusy)return;
+    if(fromFast){
+      reviewBusy=true;
+      try{if(done){await controller.reviewed(reviewing.sourceId);if($controller.failure)return;}reviewing=null;}finally{reviewBusy=false;}
+      return;
+    }
     reviewBusy=true;
     try {
       const id=reviewing.sourceId;
@@ -79,16 +110,20 @@
 <!-- One game at a time: the overview steps aside so the choices are the whole screen. -->
 <div class="matching-page activity-review">
   <div class="review-top">
-    <button type="button" disabled={reviewBusy} onclick={()=>reviewing=null}><Icon name="back" /> Back to job results</button>
+    <button type="button" disabled={reviewBusy} onclick={()=>reviewing=null}><Icon name="back" /> {fromFast?'Back to quick review':'Back to job results'}</button>
     <span class="dim">{selected.review.toLocaleString()} left to review</span>
   </div>
   <h3>{itemName(reviewing)}</h3>
   {#if $controller.failure}<p role="alert" class="problem">{$controller.failure}</p>{/if}
   {#key reviewing.sourceId}<MatchingPanel {context} owner={true} compact {onchanged} sourceId={reviewing.sourceId} sourceName={itemName(reviewing)} reviewOptions={{...selected.options,checksum:reviewing.source?canAttemptChecksum(reviewing.source):false}} onnext={()=>void nextReview(true)} />{/key}
   <div class="review-bottom" aria-label="Review navigation">
-    <button type="button" disabled={reviewBusy} onclick={()=>void nextReview(false)}>Next unresolved game</button>
+    {#if !fromFast}<button type="button" disabled={reviewBusy} onclick={()=>void nextReview(false)}>Next unresolved game</button>{/if}
     <button type="button" class="primary" disabled={reviewBusy} onclick={()=>void nextReview(true)}>Done reviewing this game</button>
   </div>
+</div>
+{:else if fast&&fastReview&&selected?.kind==='match'}
+<div class="matching-page">
+<FastReview review={fastReview} items={reviewItems} nameOf={itemName} loadingMore={$controller.loadingMore} onclose={closeFast} ondetails={item=>{fromFast=true;reviewing=item;}} />
 </div>
 {:else}
 <div class="matching-page">
@@ -115,6 +150,12 @@
     {#if selected.options.refreshCatalogs&&selected.state==='running'&&selected.processed===0&&!selected.currentSourceId}<p class="dim">Preparing verified hosted catalogs…</p>{/if}
     <div class="matching-progress-heading"><strong role="status">{stateText[selected.state]}</strong><span>{selected.processed.toLocaleString()} of {selected.total.toLocaleString()} checked</span></div>
     <progress class="matching-progress" max={Math.max(1,selected.total)} value={selected.processed} aria-label="Library job progress"></progress>
+    {#if fastReview&&selected.review>0}
+      <div class="fast-review-entry">
+        <div><strong>{selected.review.toLocaleString()} {selected.review===1?'game needs':'games need'} a decision</strong><p class="dim">See the best match for each with its cover, and accept, skip or pick another in one click.</p></div>
+        <button type="button" class="primary" onclick={()=>void openFast()}>Review quickly</button>
+      </div>
+    {/if}
     <div class="result-filter" role="group" aria-label="Job results">
       {#each RESULTS as [id,label,one]}
         {#if selected.kind==='match'||selected[id]>0||filter===id}<button type="button" class:active={filter===id} aria-pressed={filter===id} onclick={()=>void show(id)}><strong>{selected[id].toLocaleString()}</strong> {selected[id]===1?one:label}</button>{/if}
@@ -130,7 +171,7 @@
       {#if !active&&selected.unmatched}<button type="button" disabled={$controller.loading} onclick={()=>void controller.resume(selected.id,'unmatched')}>Retry unmatched games</button>{/if}
     </div>
     <ul class="matching-result-list">
-      {#each $controller.items as item(item.sourceId)}<li><div><strong>{itemName(item)}</strong><p class="dim">{itemStatus(item)}</p></div>{#if selected.kind==='match'&&(['review','unmatched','failed'].includes(item.status)||item.suggestions>0)}<button type="button" onclick={()=>reviewing=item}>Review</button>{/if}</li>{/each}
+      {#each $controller.items as item(item.sourceId)}<li><div><strong>{itemName(item)}</strong><p class="dim">{itemStatus(item)}</p></div>{#if selected.kind==='match'&&(['review','unmatched','failed'].includes(item.status)||item.suggestions>0)}<button type="button" onclick={()=>{fromFast=false;reviewing=item;}}>Review</button>{/if}</li>{/each}
     </ul>
     {#if !$controller.items.length}<p class="dim">{filter?`Nothing ${resultText[filter]?.toLowerCase()??'here'} in this run.`:active?'Results appear here as games are checked.':'This run has no results.'}</p>{/if}
     {#if $controller.items.length}<ListMore label={shownLabel($controller.items.length,!!$controller.nextCursor,['result','results'])} more={!!$controller.nextCursor} busy={$controller.loadingMore} failed={!!$controller.failure} action="Show more results" onmore={()=>void controller.more()} />{/if}
@@ -155,6 +196,18 @@
   .activity-card > p { margin: 0; }
   .activity-note { font-size: var(--text-small); }
   .matching-result-list button { flex: none; white-space: nowrap; }
+  .fast-review-entry {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-4);
+    border: var(--border-width) solid var(--color-feature-border);
+    border-radius: var(--radius-panel);
+    background: var(--color-feature);
+  }
+  .fast-review-entry p { margin: 0; font-size: var(--text-label); }
   .result-filter { display: flex; flex-wrap: wrap; gap: var(--space-2); }
   .result-filter button { min-height: var(--control-height); padding: 0 var(--space-3); border-radius: var(--radius-pill); font-size: var(--text-small); }
   .result-filter button.active { background: var(--color-selected); border-color: var(--color-selected-border); color: var(--color-selected-text); }
