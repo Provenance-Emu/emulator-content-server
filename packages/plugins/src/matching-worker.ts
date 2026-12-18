@@ -1,6 +1,7 @@
 import { realpath } from 'node:fs/promises';
 import { isAbsolute, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { artworkLinkTarget } from './artwork-links.js';
 import { HOSTED_CATALOG_PIN } from './catalog-release.js';
 import { createLibretroCheatsProvider, localCheatsProvider, normalizeCheats } from './cheats.js';
 import { createHostedCatalog, type HostedCatalogClient } from './hosted-catalog.js';
@@ -187,24 +188,40 @@ export async function executeMatchingJob(job: MatchingJob): Promise<MatchingRepl
       url.hash
     )
       throw new Error('Invalid artwork URL');
-    const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(8000) });
-    if (!response.ok || !response.body) throw new Error('Artwork unavailable');
-    const reader = response.body.getReader();
-    const chunks: Uint8Array[] = [];
-    let size = 0;
-    try {
-      for (;;) {
-        const read = await reader.read();
-        if (read.done) break;
-        size += read.value.byteLength;
-        if (size > (job.operation === 'artwork' ? 2 * 1024 * 1024 : 256 * 1024))
-          throw new Error('Artwork too large');
-        chunks.push(read.value);
+    const download = async (target: URL): Promise<Buffer> => {
+      const response = await fetch(target, {
+        redirect: 'error',
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!response.ok || !response.body) throw new Error('Artwork unavailable');
+      const reader = response.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      try {
+        for (;;) {
+          const read = await reader.read();
+          if (read.done) break;
+          size += read.value.byteLength;
+          if (size > (job.operation === 'artwork' ? 2 * 1024 * 1024 : 256 * 1024))
+            throw new Error('Artwork too large');
+          chunks.push(read.value);
+        }
+      } finally {
+        await reader.cancel().catch(() => undefined);
       }
-    } finally {
-      await reader.cancel().catch(() => undefined);
+      return Buffer.concat(chunks);
+    };
+    let bytes = await download(url);
+    if (job.operation === 'artwork') {
+      // Follow libretro-thumbnails symlinks (served as their target path) a bounded number of times.
+      let current = url.href;
+      for (let hop = 0; hop < 3; hop++) {
+        const target = artworkLinkTarget(current, bytes);
+        if (!target) break;
+        current = target;
+        bytes = await download(new URL(target));
+      }
     }
-    const bytes = Buffer.concat(chunks);
     if (job.operation === 'cheats')
       return { plugins: [], file: Buffer.from(normalizeCheats(bytes).text).toString('base64') };
     return { plugins: [], artwork: bytes.toString('base64') };

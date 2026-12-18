@@ -631,7 +631,7 @@ export function registerSourceMatching(
           throw new DomainError(
             'unsupported-artwork',
             415,
-            'Artwork must be a supported raster image or a PDF manual',
+            `Artwork "${fileName}" was rejected: ${describeRejectedArtwork(bytes)}. Covers must be PNG, JPEG or WebP; manuals may be PDF.`,
           );
         contentType = type;
       } else if (candidate.kind === 'cheats') {
@@ -962,4 +962,23 @@ export function registerSourceMatching(
       reason = 'Game details are saved; no matching front cover was found.';
     return { status, saved: count, suggestions: remaining.length, error: reason, result };
   }
+}
+
+/** Plain words for why downloaded artwork bytes are not a supported image. */
+export function describeRejectedArtwork(bytes: Buffer): string {
+  if (!bytes.length) return 'the download was empty';
+  const head = bytes.subarray(0, 16).toString('latin1');
+  if (head.startsWith('GIF8')) return 'it is a GIF';
+  if (head.startsWith('%PDF-')) return 'it is a PDF, which is only accepted as a manual';
+  if (head.startsWith('RIFF') && bytes.toString('latin1', 8, 12) === 'WEBP')
+    return 'it is a damaged or truncated WebP';
+  if (bytes.subarray(4, 12).toString('latin1').startsWith('ftypavi')) return 'it is an AVIF';
+  const text = bytes.subarray(0, 512).toString('utf8').trimStart().toLowerCase();
+  if (text.startsWith('<svg') || (text.startsWith('<?xml') && text.includes('<svg')))
+    return 'it is an SVG';
+  if (text.startsWith('<')) return 'the source returned a web page instead of an image';
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: looking for binary content.
+  if (!/[\0-\x08\x0e-\x1f]/.test(text))
+    return `the source returned ${bytes.length} bytes of text instead of an image`;
+  return 'it is not a recognized image format';
 }
