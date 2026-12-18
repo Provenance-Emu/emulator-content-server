@@ -297,6 +297,41 @@ test('an expired authority is set aside and replaced; one not valid yet is kept'
   }
 });
 
+test('a server certificate that is not valid yet is reissued under the same authority', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'ecs-tls-'));
+  try {
+    const start = new Date('2026-12-18T12:00:00Z');
+    const first = await ensureLocalTls(dir, 'Den Server', names, start);
+    const authority = new X509Certificate(first.authorityDer);
+    // Renew near expiry, so the stored leaf starts well after the authority does.
+    const renewedAt = new Date(Date.parse(new X509Certificate(first.cert).validTo) - 86_400_000);
+    const renewed = await ensureLocalTls(dir, 'Den Server', names, renewedAt);
+    const renewedLeaf = new X509Certificate(renewed.cert);
+    assert.ok(Date.parse(renewedLeaf.validFrom) > start.getTime());
+
+    // The clock goes back past the leaf's start; the authority is still valid then.
+    const rolledBack = new Date(start.getTime() + 30 * 86_400_000);
+    assert.ok(rolledBack.getTime() < Date.parse(renewedLeaf.validFrom));
+    assert.ok(rolledBack.getTime() >= Date.parse(authority.validFrom));
+    const back = await ensureLocalTls(dir, 'Den Server', names, rolledBack);
+    assert.equal(back.authorityReplaced, false);
+    assert.equal(back.authorityFingerprint, first.authorityFingerprint);
+    assert.notEqual(back.cert, renewed.cert, 'a leaf that is not valid yet is replaced');
+    const leaf = new X509Certificate(back.cert);
+    assert.ok(Date.parse(leaf.validFrom) <= rolledBack.getTime());
+    assert.ok(Date.parse(leaf.validTo) > rolledBack.getTime());
+    assert.ok(leaf.checkIssued(authority));
+    assert.ok(leaf.verify(authority.publicKey), 'still chains to the same authority');
+    assert.equal(
+      (await ensureLocalTls(dir, 'Den Server', names, rolledBack)).cert,
+      back.cert,
+      'the reissued leaf is then kept',
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('a secure listener that cannot bind says why', () => {
   const failure = (code?: string) => Object.assign(new Error('listen failed'), { code });
   assert.equal(

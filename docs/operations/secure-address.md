@@ -23,7 +23,23 @@ Dolphin's isolated player still runs only in a browser on the server's own compu
 | `--https-port N` | `ECS_HTTPS_PORT=N` | Use port N for the secure address. N must differ from `--port`. |
 | `--no-https` | `ECS_HTTPS=0` | Do not open a secure address. |
 
-`ecs service install` records either flag when given. The Docker sample publishes only `8473`; publish `8443` too to use the secure address from the container.
+`ecs service install` records either flag when given.
+
+There is no option to add names to the certificate. It covers only what the server finds on the computer it runs on: `localhost`, that computer's host name as a `.local` name, and the home-network addresses of its own network interfaces.
+
+## Docker
+
+On the sample's default bridge network the container has its own host name and its own `172.x` address, so those are what the certificate covers. The host computer's LAN address and `.local` name are not in it, and a phone or another computer that opens `https://<host address>:8443` fails the browser's name check even after trusting the authority. Publishing `8443` from a bridge-networked container does not fix that.
+
+To use the secure address from other devices, run the container with host networking (Linux only; Docker Desktop on macOS and Windows runs containers inside a VM, so the container still sees the VM's interfaces). The container then shares the host's interfaces and host name, and the certificate covers the host's addresses and `<host>.local`:
+
+```yaml
+services:
+  content-server:
+    network_mode: host # replaces the ports: list, which host networking ignores
+```
+
+With host networking the server listens on the host's LAN directly, on `8473` as well as `8443`, the same as running `serve --host 0.0.0.0` without Docker, and sees each device's real address instead of the bridge's. Keep the bridge network and loopback-only publishing if the server should stay on the host computer; there `http://localhost:8473` already counts as secure to the browser, so the secure address adds nothing.
 
 ## Trust it on a device
 

@@ -317,6 +317,8 @@ function leafStillGood(
   now: Date,
 ): boolean {
   if (!cert.verify(authority.publicKey)) return false;
+  // A clock set back past the leaf's backdating would otherwise keep a not-yet-valid leaf in use.
+  if (new Date(cert.validFrom).getTime() > now.getTime()) return false;
   if (new Date(cert.validTo).getTime() - now.getTime() < RENEW_DAYS * DAY_MS) return false;
   const have = (cert.subjectAltName ?? '')
     .split(', ')
