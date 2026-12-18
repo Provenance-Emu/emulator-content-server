@@ -142,8 +142,43 @@ export async function withIdempotency(
   }
 }
 
-export function libraryDecision(
+/** What an access decision reads: a request may pass a cache of these in place of the catalog. */
+export type AccessReader = Pick<CatalogDatabase, 'membership' | 'itemPermissions'>;
+
+/**
+ * Memberships and item grants read once per request. A listing decides access for every row;
+ * without this each row reads the same membership again. Pass `itemIds` to read their grants
+ * in one query up front. The decisions themselves are unchanged.
+ */
+export function cachedAccess(
   catalog: CatalogDatabase,
+  actor: Actor,
+  itemIds: readonly string[] = [],
+): AccessReader {
+  const memberships = new Map<string, ReturnType<CatalogDatabase['membership']>>();
+  const grants =
+    actor.kind === 'user' && itemIds.length > 0
+      ? catalog.itemPermissionsFor(actor.userId, itemIds)
+      : new Map<string, ItemPermission[]>();
+  const prefetchedFor = actor.kind === 'user' ? actor.userId : null;
+  return {
+    membership(userId, libraryId) {
+      const key = `${userId}\0${libraryId}`;
+      if (!memberships.has(key)) memberships.set(key, catalog.membership(userId, libraryId));
+      return memberships.get(key) ?? null;
+    },
+    itemPermissions(userId, itemId) {
+      const known = userId === prefetchedFor ? grants.get(itemId) : undefined;
+      if (known) return [...known];
+      const read = catalog.itemPermissions(userId, itemId);
+      if (userId === prefetchedFor) grants.set(itemId, read);
+      return [...read];
+    },
+  };
+}
+
+export function libraryDecision(
+  catalog: AccessReader,
   actor: Actor,
   libraryId: string,
   action: ItemPermission,
@@ -166,7 +201,7 @@ export function libraryDecision(
 }
 
 export function itemDecision(
-  catalog: CatalogDatabase,
+  catalog: AccessReader,
   actor: Actor,
   item: ItemRecord,
   action: ItemPermission,
@@ -224,7 +259,7 @@ export function sourceDecision(
 }
 
 export function assetDecision(
-  catalog: CatalogDatabase,
+  catalog: AccessReader,
   actor: Actor,
   item: ItemRecord,
   asset: AssetRecord,

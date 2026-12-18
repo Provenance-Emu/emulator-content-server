@@ -677,3 +677,64 @@ test('a snapshot of 10,000 scanned files checks the folder once and no file', as
     await f.dispose();
   }
 });
+
+test('a snapshot lists files local again once their folder answers', async () => {
+  let files = 0;
+  let online = true;
+  const f = await harness({
+    root: async () => ({ online, medium: 'internal' }),
+    file: async () => {
+      files++;
+      return { availability: 'local', size: 1, blocks: 1 };
+    },
+  });
+  try {
+    const path = join(f.base, 'returning-root');
+    await mkdir(path);
+    for (const name of ['a', 'b', 'c']) await writeFile(join(path, name), 'x');
+    const root = f.catalog.createContentRoot({
+      path,
+      label: 'Root',
+      libraryId: f.library.id,
+      actorId: f.owner.id,
+    });
+    f.catalog.applyInspection({
+      rootId: root.id,
+      actorId: f.owner.id,
+      online: true,
+      files: ['a', 'b', 'c'].map((name) => ({
+        relativePath: name,
+        displayName: name,
+        kind: 'rom' as const,
+        systemId: null,
+        size: 1,
+        blocks: 1,
+        availability: 'local' as const,
+      })),
+    });
+    const url = `/api/v1/browse/snapshot?libraryId=${f.library.id}`;
+    const availability = async () =>
+      (await f.app.inject({ url }))
+        .json()
+        .items.map((entry: { source: { availability: string } }) => entry.source.availability);
+    online = false;
+    assert.deepEqual(await availability(), ['offline', 'offline', 'offline']);
+    // The folder going away is kept, once, for the whole folder.
+    const stored = f.catalog
+      .listContentRootSummaries({ actor: f.actor, libraryId: f.library.id })
+      .find((row) => row.id === root.id);
+    assert.equal(stored?.availability, 'offline');
+    const ids = (await f.app.inject({ url })).json().items.map((entry: { id: string }) => entry.id);
+    for (const id of ids) assert.equal(f.catalog.getSource(id)?.availability, 'offline');
+    assert.equal(files, 0);
+    // Back again: the files last seen offline are checked, shown local and kept local.
+    online = true;
+    assert.deepEqual(await availability(), ['local', 'local', 'local']);
+    assert.equal(files, 3);
+    for (const id of ids) assert.equal(f.catalog.getSource(id)?.availability, 'local');
+    assert.deepEqual(await availability(), ['local', 'local', 'local']);
+    assert.equal(files, 3);
+  } finally {
+    await f.dispose();
+  }
+});

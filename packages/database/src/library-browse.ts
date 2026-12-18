@@ -203,6 +203,33 @@ export function browseSystemCounts(
     .all(...params) as { systemId: string; count: number }[];
   return rows.map((row) => ({ systemId: row.systemId, count: row.count }));
 }
+// One account's history, keyed the way rows are listed: a file played before it was joined to a
+// game counts for that game. Takes the user id twice.
+const playedSql = `SELECT entity_type, entity_id AS id, played_at, play_count, seconds_played
+    FROM play_history WHERE user_id = ?
+    UNION ALL
+    SELECT 'item', g.item_id, p.played_at, p.play_count, p.seconds_played FROM play_history p
+    JOIN game_source_copies g ON g.source_id = p.entity_id
+    WHERE p.user_id = ? AND p.entity_type = 'source'`;
+
+/** Everything one account's history knows, by `entityType` and id, for hydrating many rows at once. */
+export function browsePlays(
+  db: DatabaseSync,
+  userId: string,
+): Map<string, { played_at: string; play_count: number | null; seconds_played: number | null }> {
+  const rows = db
+    .prepare(`SELECT entity_type, id, MAX(played_at) AS played_at, MAX(play_count) AS play_count,
+      MAX(seconds_played) AS seconds_played FROM (${playedSql}) GROUP BY entity_type, id`)
+    .all(userId, userId) as Array<{
+    entity_type: string;
+    id: string;
+    played_at: string;
+    play_count: number | null;
+    seconds_played: number | null;
+  }>;
+  return new Map(rows.map(({ entity_type, id, ...facts }) => [`${entity_type}:${id}`, facts]));
+}
+
 export function browseKeys(
   db: DatabaseSync,
   input: BrowseSelection,
@@ -217,16 +244,9 @@ export function browseKeys(
   const { projection, params } = projectionFor(input);
   if (input.played) {
     // The same projection as any page decides what may be listed; the history only orders it.
-    // A file played before it was joined to a game counts for that game.
     const user = input.actor.kind === 'user' ? input.actor.userId : null;
     return db
-      .prepare(`${projection}, played AS (
-        SELECT entity_type, entity_id AS id, played_at, play_count, seconds_played
-        FROM play_history WHERE user_id = ?
-        UNION ALL
-        SELECT 'item', g.item_id, p.played_at, p.play_count, p.seconds_played FROM play_history p
-        JOIN game_source_copies g ON g.source_id = p.entity_id
-        WHERE p.user_id = ? AND p.entity_type = 'source')
+      .prepare(`${projection}, played AS (${playedSql})
       SELECT e.entity_type, e.id, e.preview_id, MAX(p.played_at) AS played_at,
         MAX(p.play_count) AS play_count, MAX(p.seconds_played) AS seconds_played
       FROM played p JOIN eligible e ON e.entity_type = p.entity_type AND e.id = p.id

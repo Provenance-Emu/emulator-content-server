@@ -8,7 +8,9 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { ServerContext } from './context.js';
 import { gameCopies } from './game-copies.js';
 import {
+  type AccessReader,
   assetDecision,
+  cachedAccess,
   itemDecision,
   jsonObject,
   libraryDecision,
@@ -47,7 +49,7 @@ function actualOwner(actor: Actor): boolean {
     actor.kind === 'user' && actor.isOwner && !actor.localTrust && actor.scopes.includes('admin')
   );
 }
-function canWrite(catalog: ServerContext['catalog'], actor: Actor, item: ItemRecord): boolean {
+function canWrite(catalog: AccessReader, actor: Actor, item: ItemRecord): boolean {
   try {
     itemDecision(catalog, actor, item, 'write');
     libraryDecision(catalog, actor, item.libraryId, 'write');
@@ -97,6 +99,8 @@ export function registerLibraryBrowse(
   const browse = async (request: FastifyRequest, mode: 'page' | 'find' | 'snapshot') => {
     const find = mode === 'find';
     const snapshot = mode === 'snapshot';
+    // Who is asking comes first, so a request without credentials is a 401 whatever it asks.
+    const actor = requireActor(request);
     // A snapshot is the whole scope; a device filters, searches and sorts what it holds.
     if (
       snapshot &&
@@ -109,7 +113,6 @@ export function registerLibraryBrowse(
         400,
         'A snapshot is the whole library: filter, search and sort it on the device',
       );
-    const actor = requireActor(request);
     const libraryId = scope(request) ?? null;
     if (libraryId === null && !actualOwner(actor))
       throw new DomainError(
@@ -244,8 +247,12 @@ export function registerLibraryBrowse(
     const sourceRows = page.items.filter(
       (row): row is Extract<BrowseRecord, { entityType: 'source' }> => row.entityType === 'source',
     );
+    // Each folder once, however many of its files are listed.
     const roots = new Map(
-      sourceRows.map((row) => [row.source.rootId, catalog.getContentRoot(row.source.rootId)]),
+      [...new Set(sourceRows.map((row) => row.source.rootId))].map((id) => [
+        id,
+        catalog.getContentRoot(id),
+      ]),
     );
     const rootChecks = new Map<string, Awaited<ReturnType<typeof probeRoot>>>();
     const rootMedia = new Map<string, string | null>();
@@ -271,6 +278,9 @@ export function registerLibraryBrowse(
         rootMedia.set(id, medium);
         catalog.recordRootCheck({ rootId: id, availability: 'offline', medium });
       }
+      // A snapshot does not check each file, so a folder that is gone marks its files offline
+      // in one statement, and a later snapshot knows to check them again once it answers.
+      if (snapshot && !rootChecks.get(id)?.online) catalog.markRootOffline(id);
     });
     const sources = new Map<string, unknown>();
     await bounded(sourceRows, async ({ source }) => {
@@ -280,12 +290,13 @@ export function registerLibraryBrowse(
       let size = source.size;
       if (!check?.online) {
         availability = 'offline';
-        // The folder's own check is already recorded; a snapshot does not rewrite every file in it.
+        // A snapshot marked the whole folder offline above.
         if (!snapshot)
           catalog.updateSourcePresence(source.id, { availability, size, blocks: source.blocks });
-      } else if (root && !snapshot) {
+      } else if (root && (!snapshot || source.availability === 'offline')) {
         // A page checks each of its files. A snapshot can hold tens of thousands, so it keeps
-        // what the last scan found inside a folder that answered just now.
+        // what the last scan found inside a folder that answered just now, and checks only the
+        // files last seen offline: a folder that came back would otherwise list them offline.
         let full: string | null = null;
         try {
           full = await resolveInside(root.path, source.relativePath, { pinnedRoot: true });
@@ -324,12 +335,16 @@ export function registerLibraryBrowse(
         contentPath: `/api/v1/sources/${source.id}/content`,
       });
     });
+    // Every row's access is decided as before, reading each membership and item grant once.
+    const access = cachedAccess(catalog, actor, [
+      ...new Set(page.items.flatMap((row) => (row.entityType === 'source' ? [] : [row.item.id]))),
+    ]);
     return {
       items: await Promise.all(
         page.items.map(async (row) => {
           if (row.entityType === 'item') {
-            itemDecision(catalog, actor, row.item, 'read');
-            if (row.previewAsset) assetDecision(catalog, actor, row.item, row.previewAsset, 'read');
+            itemDecision(access, actor, row.item, 'read');
+            if (row.previewAsset) assetDecision(access, actor, row.item, row.previewAsset, 'read');
             const summary = row.romDownload;
             const linked =
               summary && summary.romFileCount === 0 && !summary.requiresSystemFiles
@@ -361,17 +376,17 @@ export function registerLibraryBrowse(
                     },
                   }
                 : {}),
-              canUpload: canWrite(catalog, actor, row.item),
+              canUpload: canWrite(access, actor, row.item),
               canAdopt: false,
               ...playFacts(row),
             };
           }
           if (row.entityType === 'asset') {
-            assetDecision(catalog, actor, row.item, row.asset, 'read');
+            assetDecision(access, actor, row.item, row.asset, 'read');
             let canAdopt = false;
             if (row.asset.conflictOf) {
               try {
-                assetDecision(catalog, actor, row.item, row.asset, 'write');
+                assetDecision(access, actor, row.item, row.asset, 'write');
                 canAdopt = true;
               } catch (error) {
                 if (!(error instanceof DomainError)) throw error;
@@ -385,7 +400,7 @@ export function registerLibraryBrowse(
               systemId: row.item.systemIdentifier,
               asset: row.asset,
               parentItem: row.item,
-              canUpload: canWrite(catalog, actor, row.item),
+              canUpload: canWrite(access, actor, row.item),
               canAdopt,
             };
           }
@@ -418,10 +433,14 @@ export function registerLibraryBrowse(
       items,
     });
     // The version is the content itself, so any change to any row, or to what this account
-    // may see, gives a new one, and nothing else does.
+    // may see, gives a new one, and nothing else does. It names the JSON, not the bytes sent:
+    // the same version goes out as br, gzip or plain, so the ETag is weak.
     const version = createHash('sha256').update(body).digest('hex').slice(0, 32);
-    const etag = `"${version}"`;
-    reply.header('etag', etag).header('cache-control', 'private, no-cache');
+    const etag = `W/"${version}"`;
+    reply
+      .header('etag', etag)
+      .header('cache-control', 'private, no-cache')
+      .header('vary', 'accept-encoding');
     if (notModified(request.headers['if-none-match'], etag)) return reply.code(304).send();
     return reply
       .type('application/json; charset=utf-8')
@@ -502,13 +521,14 @@ export function registerLibraryBrowse(
   });
 }
 
-/** If-None-Match names this ETag, or any. Weak tags compare by their value. */
+/** If-None-Match names this ETag, or any. Tags compare weakly, by their value, as RFC 9110 asks. */
 export function notModified(header: string | string[] | undefined, etag: string): boolean {
   if (!header) return false;
+  const opaque = (tag: string) => tag.trim().replace(/^W\//, '');
   return (Array.isArray(header) ? header.join(',') : header)
     .split(',')
-    .map((tag) => tag.trim().replace(/^W\//, ''))
-    .some((tag) => tag === '*' || tag === etag);
+    .map(opaque)
+    .some((tag) => tag === '*' || tag === opaque(etag));
 }
 
 /** What is known of this account's time with a game: when it last played, and counts an app kept. */

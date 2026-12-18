@@ -424,8 +424,10 @@ test('a snapshot lists the whole library at once and answers 304 while nothing c
     assert.equal(snapshot.category, 'games');
     assert.equal(snapshot.libraryId, f.library.id);
     assert.deepEqual(snapshot.systemCounts, [{ systemId: 'com.provenance.nes', count: 230 }]);
-    assert.equal(first.headers.etag, `"${snapshot.version}"`);
+    // Weak: the version names the JSON, which goes out as br, gzip or plain.
+    assert.equal(first.headers.etag, `W/"${snapshot.version}"`);
     assert.match(String(first.headers['cache-control']), /no-cache/);
+    assert.match(String(first.headers.vary), /accept-encoding/i);
     // The same rows, in the same order and shape, as paging through browse.
     const paged: unknown[] = [];
     let cursor: string | null = '';
@@ -446,6 +448,13 @@ test('a snapshot lists the whole library at once and answers 304 while nothing c
     assert.equal(same.statusCode, 304);
     assert.equal(same.body, '');
     assert.equal(same.headers.etag, first.headers.etag);
+    assert.match(String(same.headers.vary), /accept-encoding/i);
+    // The comparison is weak, so the bare quoted version a client kept matches as well.
+    const bare = await f.app.inject({
+      url,
+      headers: { ...f.auth, 'if-none-match': `"${snapshot.version}"` },
+    });
+    assert.equal(bare.statusCode, 304);
 
     f.item('Added Later');
     const changed = await f.app.inject({
@@ -474,6 +483,91 @@ test('a snapshot lists the whole library at once and answers 304 while nothing c
       400,
     );
     assert.equal((await f.app.inject({ url })).statusCode, 401);
+    // Without credentials the answer is 401 even when the query is also wrong.
+    assert.equal((await f.app.inject({ url: `${url}&limit=10` })).statusCode, 401);
+  } finally {
+    await f.dispose();
+  }
+});
+
+test('a play gives the snapshot a new version and the row its play history', async () => {
+  const f = await libraryFixture({ localTrust: false });
+  try {
+    const played = f.item('Played Game');
+    const other = f.item('Other Game');
+    const url = `/api/v1/browse/snapshot?libraryId=${f.library.id}`;
+    const before = await f.app.inject({ url, headers: f.auth });
+    assert.equal(before.statusCode, 200, before.body);
+    assert.ok(
+      before.json().items.every((entry: Record<string, unknown>) => !('lastPlayedAt' in entry)),
+    );
+    const play = await f.app.inject({
+      method: 'POST',
+      url: '/api/v1/plays',
+      headers: f.auth,
+      payload: { itemId: played.id },
+    });
+    assert.equal(play.statusCode, 204, play.body);
+    const after = await f.app.inject({
+      url,
+      headers: { ...f.auth, 'if-none-match': String(before.headers.etag) },
+    });
+    assert.equal(after.statusCode, 200, after.body);
+    assert.notEqual(after.headers.etag, before.headers.etag);
+    const rows = new Map(
+      after.json().items.map((entry: { id: string }) => [entry.id, entry] as const),
+    );
+    assert.match(
+      String((rows.get(played.id) as { lastPlayedAt?: string }).lastPlayedAt),
+      /^\d{4}-/,
+    );
+    assert.equal('lastPlayedAt' in (rows.get(other.id) as object), false);
+    // Counts an app kept reach the row, and change the version again.
+    f.catalog.recordPlay(f.actor, { entityType: 'item', id: played.id }, undefined, {
+      playCount: 3,
+      secondsPlayed: 600,
+    });
+    const counted = await f.app.inject({
+      url,
+      headers: { ...f.auth, 'if-none-match': String(after.headers.etag) },
+    });
+    assert.equal(counted.statusCode, 200);
+    const row = counted
+      .json()
+      .items.find((entry: { id: string }) => entry.id === played.id) as Record<string, unknown>;
+    assert.equal(row.playCount, 3);
+    assert.equal(row.secondsPlayed, 600);
+    const unchanged = await f.app.inject({
+      url,
+      headers: { ...f.auth, 'if-none-match': String(counted.headers.etag) },
+    });
+    assert.equal(unchanged.statusCode, 304);
+  } finally {
+    await f.dispose();
+  }
+});
+
+test('a saves snapshot lists the same files and parent games as paging', async () => {
+  const f = await libraryFixture({ localTrust: false });
+  try {
+    for (let i = 0; i < 3; i++) {
+      const game = f.item(`Saved Game ${i}`);
+      f.asset(game.id, 'battery_save');
+      f.asset(game.id, 'save_state');
+    }
+    const snapshot = await f.app.inject({
+      url: `/api/v1/browse/snapshot?libraryId=${f.library.id}&category=saves`,
+      headers: f.auth,
+    });
+    assert.equal(snapshot.statusCode, 200, snapshot.body);
+    const page = await f.app.inject({
+      url: `/api/v1/browse?libraryId=${f.library.id}&category=saves&limit=100`,
+      headers: f.auth,
+    });
+    assert.equal(snapshot.json().itemCount, 6);
+    assert.deepEqual(snapshot.json().items, page.json().items);
+    for (const entry of snapshot.json().items)
+      assert.equal(entry.parentItem.id, entry.asset.itemId);
   } finally {
     await f.dispose();
   }

@@ -687,7 +687,7 @@ export class ContentClient {
     for (const [key, value] of Object.entries(query))
       if (value !== undefined) params.set(key, String(value));
     const response = await fetch(this.url(`/api/v1/browse/snapshot?${params}`), {
-      headers: { ...this.headers(), ...(version ? { 'if-none-match': `"${version}"` } : {}) },
+      headers: { ...this.headers(), ...(version ? { 'if-none-match': `W/"${version}"` } : {}) },
       signal: this.requestSignal(signal),
     });
     if (response.status === 304) return null;

@@ -23,6 +23,7 @@ import {
   type BrowsePosition,
   type BrowseSelection,
   browseKeys,
+  browsePlays,
   browseRomDownloads,
   browseSystemCounts,
   type ContentRootSummaryRecord,
@@ -744,7 +745,7 @@ export class CatalogDatabase {
       const keys = browseKeys(this.db, input);
       const more = !input.played && !input.all && keys.length > input.limit;
       const selected = input.all ? keys : keys.slice(0, input.limit);
-      // A whole-library snapshot reads its rows in three queries, not one per row.
+      // A whole-library snapshot reads its rows in a few set queries, not one per row.
       const bulk = input.all ? this.browseRows(selected) : null;
       const downloads = input.includeRomDownload
         ? browseRomDownloads(
@@ -753,17 +754,25 @@ export class CatalogDatabase {
             selected.filter((key) => key.entity_type === 'item').map((key) => key.id),
           )
         : undefined;
-      const preferences =
-        input.category === 'games' && input.actor.kind === 'user'
-          ? this.db.prepare(
-              'SELECT favorite,rating FROM cloud_game_preferences WHERE user_id=? AND entity_type=? AND entity_id=?',
-            )
-          : null;
+      const user = input.actor.kind === 'user' ? input.actor.userId : null;
+      const games = input.category === 'games' && user !== null;
+      const preferences = new Map<string, { favorite: number | null; rating: number | null }>();
+      if (games && selected.length > 0)
+        for (const row of this.db
+          .prepare(`SELECT entity_type, entity_id, favorite, rating FROM cloud_game_preferences
+            WHERE user_id = ? AND entity_id IN (SELECT value FROM json_each(?))`)
+          .all(user, JSON.stringify(selected.map((key) => key.id))) as Array<{
+          entity_type: string;
+          entity_id: string;
+          favorite: number | null;
+          rating: number | null;
+        }>)
+          preferences.set(`${row.entity_type}:${row.entity_id}`, row);
+      // A page of played games carries its history already. A snapshot carries this account's
+      // history on every row, so a play changes its version like any other change.
+      const plays = games && input.all && !input.played ? browsePlays(this.db, user) : null;
       const items: PlayedRecord[] = selected.map((key) => {
-        const preference =
-          input.actor.kind === 'user'
-            ? preferences?.get(input.actor.userId, key.entity_type, key.id)
-            : undefined;
+        const preference = preferences.get(`${key.entity_type}:${key.id}`);
         const personal = {
           ...(typeof preference?.favorite === 'number'
             ? { isFavorite: Boolean(preference.favorite) }
@@ -772,12 +781,13 @@ export class CatalogDatabase {
             ? { rating: preference.rating }
             : {}),
         };
-        const played = key.played_at
+        const history = key.played_at ? key : plays?.get(`${key.entity_type}:${key.id}`);
+        const played = history?.played_at
           ? {
-              playedAt: key.played_at,
-              ...(typeof key.play_count === 'number' ? { playCount: key.play_count } : {}),
-              ...(typeof key.seconds_played === 'number'
-                ? { secondsPlayed: key.seconds_played }
+              playedAt: history.played_at,
+              ...(typeof history.play_count === 'number' ? { playCount: history.play_count } : {}),
+              ...(typeof history.seconds_played === 'number'
+                ? { secondsPlayed: history.seconds_played }
                 : {}),
             }
           : {};
@@ -804,7 +814,7 @@ export class CatalogDatabase {
         }
         const asset = bulk ? (bulk.assets.get(key.id) ?? null) : this.getAsset(key.id);
         if (!asset) throw new DomainError('not-found', 404, 'Asset not found');
-        const item = this.getItem(asset.itemId);
+        const item = bulk ? (bulk.items.get(asset.itemId) ?? null) : this.getItem(asset.itemId);
         if (!item) throw new DomainError('not-found', 404, 'Item not found');
         return { entityType: 'asset', asset, item };
       });
@@ -817,34 +827,56 @@ export class CatalogDatabase {
     });
   }
 
-  /** The records behind many browse keys at once. */
+  /** The records behind many browse keys at once, with the games that listed files belong to. */
   private browseRows(keys: { entity_type: string; id: string; preview_id: string | null }[]) {
     const ids = (type: string) =>
-      JSON.stringify(keys.filter((key) => key.entity_type === type).map((key) => key.id));
+      keys.filter((key) => key.entity_type === type).map((key) => key.id);
     const sources = new Map<string, SourceFileRecord>();
     for (const row of this.db
       .prepare(`SELECT s.*, r.library_id, ${sourceMatchColumns}
         FROM live_source_files s JOIN content_roots r ON r.id = s.root_id
         WHERE s.id IN (SELECT value FROM json_each(?))`)
-      .all(ids('source')) as unknown as SourceRow[])
+      .all(JSON.stringify(ids('source'))) as unknown as SourceRow[])
       sources.set(row.id, mapSource(row));
-    const items = new Map<string, ItemRecord>();
-    for (const row of this.db
-      .prepare('SELECT * FROM items WHERE id IN (SELECT value FROM json_each(?))')
-      .all(ids('item')) as unknown as ItemRow[])
-      items.set(row.id, mapItem(row));
     const assets = new Map<string, AssetRecord>();
-    const assetIds = keys
-      .filter((key) => key.entity_type === 'asset')
-      .map((key) => key.id)
-      .concat(keys.flatMap((key) => (key.preview_id ? [key.preview_id] : [])));
     for (const row of this.db
       .prepare(
         'SELECT * FROM assets WHERE deleted_at IS NULL AND id IN (SELECT value FROM json_each(?))',
       )
-      .all(JSON.stringify(assetIds)) as unknown as AssetRow[])
+      .all(
+        JSON.stringify(
+          ids('asset').concat(keys.flatMap((key) => (key.preview_id ? [key.preview_id] : []))),
+        ),
+      ) as unknown as AssetRow[])
       assets.set(row.id, mapAsset(row));
+    // Listed games, and the game each listed file (asset) belongs to.
+    const itemIds = new Set(ids('item'));
+    for (const id of ids('asset')) {
+      const asset = assets.get(id);
+      if (asset) itemIds.add(asset.itemId);
+    }
+    const items = new Map<string, ItemRecord>();
+    for (const row of this.db
+      .prepare('SELECT * FROM items WHERE id IN (SELECT value FROM json_each(?))')
+      .all(JSON.stringify([...itemIds])) as unknown as ItemRow[])
+      items.set(row.id, mapItem(row));
     return { sources, items, assets };
+  }
+
+  /** One account's grants on many items at once; an item with none maps to an empty list. */
+  itemPermissionsFor(userId: string, itemIds: readonly string[]): Map<string, ItemPermission[]> {
+    const permissions = new Map<string, ItemPermission[]>(itemIds.map((id) => [id, []]));
+    if (itemIds.length === 0) return permissions;
+    for (const row of this.db
+      .prepare(
+        'SELECT item_id, permission FROM item_acl WHERE user_id = ? AND item_id IN (SELECT value FROM json_each(?))',
+      )
+      .all(userId, JSON.stringify([...new Set(itemIds)])) as Array<{
+      item_id: string;
+      permission: ItemPermission;
+    }>)
+      permissions.get(row.item_id)?.push(row.permission);
+    return permissions;
   }
 
   listContentRootSummaries(filter: RootSummaryFilter): ContentRootSummaryRecord[] {

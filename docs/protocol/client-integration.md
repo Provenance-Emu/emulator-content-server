@@ -69,11 +69,11 @@ When `capabilities.features.librarySnapshot` is true, a client that keeps the li
 {"version": "4b0d2c1e9a7f3b5d6c8e0a1f2b3c4d5e", "libraryId": "library-demo", "category": "games", "itemCount": 2, "systemCounts": [{"systemId": "com.provenance.gamecube", "count": 2}], "items": [ … ]}
 ```
 
-- `items` are the same rows as a `GET /api/v1/browse` page, sorted by name. Covers and files still load on demand from each row's `artworkPath` and `contentPath`.
+- `items` are the same rows as a `GET /api/v1/browse` page, sorted by name. Game rows this account has played also carry `lastPlayedAt`, and `playCount` and `secondsPlayed` where an app reported them. Covers and files still load on demand from each row's `artworkPath` and `contentPath`.
 - `systemCounts` gives the filter pills; filter, search and sort on the device. The snapshot takes `category` (default `games`), `rootId` and `includeRomDownload`. It rejects `cursor`, `limit`, `search`, `sort`, `systemId`, `systemIds` and `played` with `400`.
 - Send `Accept-Encoding: br, gzip` (URLSession does). A library of tens of thousands of games is a few MB compressed.
-- The `ETag` header is `"<version>"`. Keep the snapshot and its version, and send `If-None-Match: "<version>"` next time: an unchanged library answers `304` with no body. Any change to any row, including this account's favorites and play history, gives a new version.
-- `availability` comes from the last scan and a live check of each folder: a folder that does not answer marks all its games offline. A single file that disappeared since the last scan still shows as local until the download fails or the next scan, which `GET /api/v1/browse` would have caught by checking each file on its page.
+- The `ETag` header is the weak tag `W/"<version>"`: it names the JSON, whichever compression carried it. Keep the snapshot and its version, and send `If-None-Match: W/"<version>"` (or the header exactly as received) next time: an unchanged library answers `304` with no body. The comparison is weak, so `"<version>"` matches too. Any change to any row, including this account's favorites and play history, gives a new version.
+- `availability` comes from the last scan and a live check of each folder: a folder that does not answer marks all its games offline, and once it answers again the files last seen offline are checked and shown local. A single file that disappeared since the last scan still shows as local until the download fails or the next scan, which `GET /api/v1/browse` would have caught by checking each file on its page.
 - Poll `GET /api/v1/changes` as before to learn when to fetch it again.
 
 ## Show what was played last

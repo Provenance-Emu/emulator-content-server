@@ -994,10 +994,14 @@ paths:
         without paging. Rows have the same shape and access rules as browseLibrary, sorted by name; pictures
         and files are still fetched on demand from the paths each row carries. Exactly one of libraryId or
         unassigned=true is required. The answer is JSON, compressed with br or gzip when the request's
-        Accept-Encoding allows it. Its ETag and version change whenever any row changes: send the last ETag
-        in If-None-Match and an unchanged library answers 304 with no body. File availability comes from the
-        latest scan and a live check of each folder, not of each file; browseLibrary checks each file on its
-        page. See capabilities.features.librarySnapshot. The paged browseLibrary is unchanged.
+        Accept-Encoding allows it. Its ETag and version change whenever any row changes, including this
+        account's favorites and play history: send the last ETag in If-None-Match and an unchanged library
+        answers 304 with no body. The ETag is weak (W/"version") because it names the JSON whatever encoding
+        carried it; If-None-Match compares weakly, so W/"version" and "version" both match. Game rows also
+        carry this account's lastPlayedAt, playCount and secondsPlayed where known. File availability comes
+        from the latest scan and a live check of each folder, plus a check of each file last seen offline in a
+        folder that answers; browseLibrary checks each file on its page. See
+        capabilities.features.librarySnapshot. The paged browseLibrary is unchanged.
       parameters:
         - { name: libraryId, in: query, schema: { type: string } }
         - { name: unassigned, in: query, schema: { type: boolean }, description: Actual owner only. }
@@ -1009,7 +1013,8 @@ paths:
         '200':
           description: Every authorized row in the scope. No absolute filesystem paths.
           headers:
-            ETag: { schema: { type: string }, description: 'Strong validator, the quoted version.' }
+            ETag: { schema: { type: string }, description: 'Weak validator, W/ and the quoted version. Also sent with 304.' }
+            Vary: { schema: { type: string }, description: Includes Accept-Encoding. }
           content:
             application/json:
               example: {"version": "4b0d2c1e9a7f3b5d6c8e0a1f2b3c4d5e", "libraryId": "library-demo", "category": "games", "itemCount": 0, "systemCounts": [], "items": []}
@@ -4216,11 +4221,11 @@ components:
         parentItem: { $ref: '#/components/schemas/Item' }
         previewAsset: { $ref: '#/components/schemas/Asset' }
         romDownload: { $ref: '#/components/schemas/RomDownloadSummary' }
-        lastPlayedAt: { type: string, format: date-time, description: 'Present on browse played=recent: when this account last started the game.' }
-        playCount: { type: integer, description: 'Present on browse played=recent when an app that kept count has told the server: how many times this account has played the game.' }
+        lastPlayedAt: { type: string, format: date-time, description: 'Present on browse played=recent, and on browseLibrarySnapshot game rows this account has played: when this account last started the game.' }
+        playCount: { type: integer, description: 'Present on browse played=recent, and on browseLibrarySnapshot game rows, when an app that kept count has told the server: how many times this account has played the game.' }
         isFavorite: { type: boolean, description: Favorite imported for the requesting user. }
         rating: { type: integer, minimum: 0, maximum: 5, description: Rating imported for the requesting user. }
-        secondsPlayed: { type: integer, description: 'Present on browse played=recent when an app that kept count has told the server: how long this account has played the game.' }
+        secondsPlayed: { type: integer, description: 'Present on browse played=recent, and on browseLibrarySnapshot game rows, when an app that kept count has told the server: how long this account has played the game.' }
     PlayRecordRequest:
       type: object
       properties:
@@ -4527,7 +4532,7 @@ components:
       type: object
       required: [version, libraryId, category, itemCount, systemCounts, items]
       properties:
-        version: { type: string, description: Changes whenever any row changes. The ETag header is this value in quotes. }
+        version: { type: string, description: 'Changes whenever any row changes. The ETag header is W/ and this value in quotes.' }
         libraryId: { type: [string, 'null'], description: Null for unassigned folders. }
         category: { type: string, enum: [games, saves, media, system_files] }
         itemCount: { type: integer, minimum: 0 }
