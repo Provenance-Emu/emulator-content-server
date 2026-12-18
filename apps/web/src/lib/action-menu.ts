@@ -9,3 +9,15 @@
 export function menuWasOpen(clickDetail: number, openAtPress: boolean, openNow: boolean): boolean {
   return openNow || (clickDetail > 0 && openAtPress);
 }
+
+/**
+ * Whether a scroll moved the menu's trigger, so the open menu should close. A tall menu scrolls
+ * its own list, and that scroll (by wheel, or by arrow keys bringing a lower action into view)
+ * must leave the menu open.
+ */
+export function scrollMovesTrigger(
+  menu: { contains(node: unknown): boolean } | undefined,
+  target: unknown,
+): boolean {
+  return !menu || !menu.contains(target);
+}
