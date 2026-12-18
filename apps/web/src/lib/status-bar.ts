@@ -146,7 +146,10 @@ export interface StatusBarState {
   autoResume: boolean;
   resumed: string[];
   busy: string | null;
+  /** Why the last status check failed; cleared by the next one that works. */
   failure: string | null;
+  /** Why the last restart failed, kept across status checks until a restart works. */
+  restartFailure: string | null;
 }
 
 export function createStatusBar(
@@ -164,6 +167,7 @@ export function createStatusBar(
     resumed: [],
     busy: null,
     failure: null,
+    restartFailure: null,
   };
   const store = writable(state);
   const update = (patch: Partial<StatusBarState>) => {
@@ -231,13 +235,18 @@ export function createStatusBar(
   /** Starts a paused job again. */
   async function resume(job: LibraryJob, automatic = false) {
     if (state.busy) return;
-    update({ busy: job.id, failure: null });
+    update({ busy: job.id });
     try {
       await client.resumeLibraryJob(job.id);
-      if (automatic) update({ resumed: [...state.resumed.filter((id) => id !== job.id), job.id] });
+      update({
+        restartFailure: null,
+        ...(automatic ? { resumed: [...state.resumed.filter((id) => id !== job.id), job.id] } : {}),
+      });
     } catch (error) {
-      // An automatic restart that fails stays in the stuck list for the owner to try.
-      if (!automatic) update({ failure: explain(error) });
+      // The run stays in the stopped list for the owner to try again; say why it didn't start.
+      update({
+        restartFailure: `${automatic ? "A paused run couldn't restart on its own" : "The run couldn't restart"}: ${explain(error)}`,
+      });
     } finally {
       update({ busy: null });
     }

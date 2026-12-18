@@ -266,3 +266,55 @@ test('the bar warns when a drive drops off and restarts a paused run once', asyn
   assert.equal(memory.get('ecs.status.autoResume'), 'off');
   bar.stop();
 });
+
+test('a restart that fails stays explained after the next status check', async () => {
+  const jobs = [job({ id: 'p', state: 'interrupted' })];
+  let refuse = true;
+  const bar = createStatusBar(
+    {
+      async libraryJobs() {
+        return { jobs, nextCursor: null };
+      },
+      async rootSummaries() {
+        return { items: [] };
+      },
+      async resumeLibraryJob() {
+        if (refuse) throw new Error('disk busy');
+        return { job: jobs[0] as LibraryJob };
+      },
+    } as never,
+    { storage: { getItem: () => 'off', setItem: () => undefined } },
+  );
+  await bar.refresh();
+  await bar.resume(jobs[0] as LibraryJob);
+  assert.match(get(bar).restartFailure ?? '', /couldn't restart.*disk busy/);
+  await bar.refresh();
+  assert.match(get(bar).restartFailure ?? '', /disk busy/);
+  refuse = false;
+  await bar.resume(jobs[0] as LibraryJob);
+  assert.equal(get(bar).restartFailure, null);
+  bar.stop();
+});
+
+test('an automatic restart that fails is reported too', async () => {
+  const jobs = [job({ id: 'p', state: 'interrupted' })];
+  const bar = createStatusBar(
+    {
+      async libraryJobs() {
+        return { jobs, nextCursor: null };
+      },
+      async rootSummaries() {
+        return { items: [] };
+      },
+      async resumeLibraryJob() {
+        throw new Error('disk busy');
+      },
+    } as never,
+    { storage: { getItem: () => null, setItem: () => undefined } },
+  );
+  await bar.refresh();
+  for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.match(get(bar).restartFailure ?? '', /on its own.*disk busy/);
+  assert.deepEqual(get(bar).resumed, []);
+  bar.stop();
+});

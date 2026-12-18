@@ -60,7 +60,11 @@
   }
 </script>
 
-{#if summary}
+{#if !summary && $bar.failure}
+  <section class="status-bar alert" aria-label="Server status">
+    <p class="problem" role="alert">Server status isn't available. {$bar.failure}</p>
+  </section>
+{:else if summary}
   <section class="status-bar" class:alert={offline.length > 0} aria-label="Server status">
     {#each $bar.lost as name (name)}
       <div class="status-bar-warning" role="alert">
@@ -77,6 +81,7 @@
         {#if summary.stalled.length}
           <span class="status-pill attention">{summary.stalled.length} stopped</span>
         {/if}
+        {#if $bar.failure || $bar.restartFailure}<span class="status-pill danger">Problem</span>{/if}
         {#if offline.length}
           <span class="status-pill danger">{offline.length === 1 ? `${offline[0]?.name} offline` : `${offline.length} drives offline`}</span>
         {:else if drives}
@@ -96,6 +101,7 @@
     {#if open}
       <div id="status-bar-detail" class="status-bar-detail">
         {#if $bar.failure}<p class="problem" role="alert">{$bar.failure}</p>{/if}
+        {#if $bar.restartFailure}<p class="problem" role="alert">{$bar.restartFailure}</p>{/if}
         <div class="status-bar-group">
           <h2>Running</h2>
           {#each summary.running as job (job.id)}
