@@ -3,14 +3,23 @@
   import { ContentError } from '@ecs/client';
   import { onMount } from 'svelte';
   import type { ServerContext } from './lib/application';
-  import { automaticText, coverage, folderName, folderStatus, missingCount, overviewTotals } from './lib/library-overview';
+  import {
+    automaticText,
+    coverage,
+    type FolderAction,
+    folderActions,
+    folderName,
+    folderStatus,
+    overviewTotals,
+    stoppedLookupId,
+  } from './lib/library-overview';
   import { explain } from './lib/problems';
   import DiscConversion from './DiscConversion.svelte';
   import FolderOrganizationPolicy from './FolderOrganizationPolicy.svelte';
   import FolderWatchPolicy from './FolderWatchPolicy.svelte';
   import LibraryCleanup from './LibraryCleanup.svelte';
   import LibraryJobs from './LibraryJobs.svelte';
-  import ActionMenu from './components/ActionMenu.svelte';
+  import ActionMenu, { type MenuAction } from './components/ActionMenu.svelte';
   import Modal from './components/Modal.svelte';
 
   let {
@@ -106,6 +115,13 @@
       busy = '';
     }
   }
+  function moreAction(action: FolderAction, rootId: string, stoppedJob: string | undefined): MenuAction {
+    if (action === 'review')
+      return { label: 'Review stopped lookup', detail: 'See what happened and resume the remaining work.', onselect: () => { if (stoppedJob) showJob(stoppedJob); } };
+    if (action === 'scan')
+      return { label: 'Check files', detail: 'Find added, changed and removed games.', disabled: !!busy, onselect: () => void run('scan', rootId) };
+    return { label: 'Look up details', detail: 'Fetch missing details and covers.', disabled: !!busy, onselect: () => void run('match', rootId) };
+  }
   function showJob(id: string) {
     selectedJob = id;
     started++;
@@ -161,8 +177,9 @@
               {@const root = { id: folder.rootId, label: folder.label, libraryId: folder.libraryId }}
               {@const summary = summaries.find((entry) => entry.root.id === root.id)}
               {@const status = folderStatus(overview.automaticMatching, folder, summary)}
-              {@const failed = summary?.scanState === 'failed'}
-              {@const lookup = !failed && missingCount(folder) > 0}
+              {@const actions = folderActions(folder, summary)}
+              {@const stoppedJob = stoppedLookupId(folder)}
+              {@const activityJob = typeof folder.automatic.jobId === 'string' && folder.automatic.jobId !== stoppedJob ? folder.automatic.jobId : undefined}
               <tr>
                 <td class="scan-folder" title={folder.label}>
                   <strong>{folderName(folder.label)}</strong>
@@ -189,9 +206,9 @@
                 {/each}
                 <td>
                   <div class="row-actions">
-                    {#if typeof folder.automatic.stoppedJobId === 'string'}
-                      <button type="button" class="small primary" onclick={() => showJob(String(folder.automatic.stoppedJobId))}>Review</button>
-                    {:else if lookup}
+                    {#if actions.primary === 'review' && stoppedJob}
+                      <button type="button" class="small primary" aria-label={`Review stopped lookup in ${folder.label}`} onclick={() => showJob(stoppedJob)}>Review</button>
+                    {:else if actions.primary === 'match'}
                       <button type="button" class="small" disabled={!!busy} aria-label={`Look up details and covers in ${folder.label}`} onclick={() => void run('match', folder.rootId)}>Look up details</button>
                     {:else}
                       <button type="button" class="small" disabled={!!busy} aria-label={`Check files in ${folder.label}`} onclick={() => void run('scan', folder.rootId)}>Check files</button>
@@ -199,14 +216,9 @@
                     <ActionMenu
                       label={`More actions for ${folder.label}`}
                       actions={[
-                        ...(typeof folder.automatic.stoppedJobId === 'string' || lookup
-                          ? [{ label: 'Check files', detail: 'Find added, changed and removed games.', disabled: !!busy, onselect: () => void run('scan', folder.rootId) }]
-                          : []),
-                        ...((typeof folder.automatic.stoppedJobId === 'string' || failed) && missingCount(folder) > 0
-                          ? [{ label: 'Look up details', detail: 'Fetch missing details and covers.', disabled: !!busy, onselect: () => void run('match', folder.rootId) }]
-                          : []),
-                        ...(typeof folder.automatic.jobId === 'string'
-                          ? [{ label: 'View lookup activity', onselect: () => showJob(String(folder.automatic.jobId)) }]
+                        ...actions.more.map((action) => moreAction(action, folder.rootId, stoppedJob)),
+                        ...(activityJob
+                          ? [{ label: 'View lookup activity', onselect: () => showJob(activityJob) }]
                           : []),
                         { label: 'Watch for changes…', detail: 'When the server rechecks this folder.', onselect: () => (folderPolicy = { kind: 'watch', root }) },
                         { label: 'Organization…', detail: 'Rename and sort files automatically.', onselect: () => (folderPolicy = { kind: 'organization', root }) },

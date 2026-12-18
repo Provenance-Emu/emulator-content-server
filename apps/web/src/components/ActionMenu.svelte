@@ -1,14 +1,17 @@
-<script lang="ts">
-  // The less frequent actions of one row, behind a single "More" button.
-  // A native popover sits in the top layer, so a scrolling table never clips it.
-  import Icon from './Icon.svelte';
-
+<script lang="ts" module>
   export interface MenuAction {
     label: string;
     detail?: string;
     disabled?: boolean;
     onselect: () => void;
   }
+</script>
+
+<script lang="ts">
+  // The less frequent actions of one row, behind a single "More" button.
+  // A native popover sits in the top layer, so a scrolling table never clips it.
+  import { menuWasOpen } from '../lib/action-menu';
+  import Icon from './Icon.svelte';
 
   let { label, actions }: { label: string; actions: MenuAction[] } = $props();
 
@@ -16,6 +19,10 @@
   let trigger = $state<HTMLButtonElement>();
   let menu = $state<HTMLDivElement>();
   let open = $state(false);
+  // A press outside an open popover light-dismisses it before the click arrives, the trigger's
+  // own press included, so remember whether the menu was open when the press began. `open` lags
+  // the popover by one toggle event, so it still reads open if the dismissal came first.
+  let openAtPress = false;
 
   function items(): HTMLButtonElement[] {
     return [...(menu?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? [])];
@@ -30,15 +37,24 @@
   }
   function show(focus: 'first' | 'last' = 'first') {
     if (!menu) return;
-    menu.showPopover();
+    if (!isOpen()) menu.showPopover();
     place();
     const list = items();
     (focus === 'first' ? list[0] : list.at(-1))?.focus();
   }
-  function hide(returnFocus = true) {
-    if (!menu || !open) return;
-    menu.hidePopover();
-    if (returnFocus) trigger?.focus();
+  function isOpen() {
+    return menu?.matches(':popover-open') ?? false;
+  }
+  function hide(returnFocus = true, preventScroll = false) {
+    if (!menu) return;
+    if (isOpen()) menu.hidePopover();
+    if (returnFocus) trigger?.focus({ preventScroll });
+  }
+  function onTriggerClick(event: MouseEvent) {
+    const wasOpen = menuWasOpen(event.detail, openAtPress, isOpen());
+    openAtPress = false;
+    if (wasOpen) hide();
+    else show();
   }
   function choose(action: MenuAction) {
     hide();
@@ -68,7 +84,10 @@
   }
   $effect(() => {
     if (!open) return;
-    const close = () => hide(false);
+    // Scrolling or resizing moves the trigger, so close the menu. If focus was inside it, hand
+    // focus back to the trigger rather than leave it on a button that is no longer shown, without
+    // scrolling the page back to where the reader just left.
+    const close = () => hide(!!menu && menu.contains(document.activeElement), true);
     window.addEventListener('resize', close);
     window.addEventListener('scroll', close, true);
     return () => {
@@ -87,7 +106,8 @@
   aria-haspopup="menu"
   aria-expanded={open}
   aria-controls={id}
-  onclick={() => (open ? hide() : show())}
+  onpointerdown={() => (openAtPress = open || isOpen())}
+  onclick={onTriggerClick}
   onkeydown={onTriggerKey}
 >
   <Icon name="more" />
