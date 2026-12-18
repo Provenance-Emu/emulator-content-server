@@ -94,7 +94,21 @@ export function registerLibraryBrowse(
       nextCursor: null,
     };
   });
-  const browse = async (request: FastifyRequest, find: boolean) => {
+  const browse = async (request: FastifyRequest, mode: 'page' | 'find' | 'snapshot') => {
+    const find = mode === 'find';
+    const snapshot = mode === 'snapshot';
+    // A snapshot is the whole scope; a device filters, searches and sorts what it holds.
+    if (
+      snapshot &&
+      ['cursor', 'limit', 'played', 'search', 'sort', 'systemId', 'systemIds'].some(
+        (key) => (request.query as Record<string, unknown>)[key] !== undefined,
+      )
+    )
+      throw new DomainError(
+        'invalid-query',
+        400,
+        'A snapshot is the whole library: filter, search and sort it on the device',
+      );
     const actor = requireActor(request);
     const libraryId = scope(request) ?? null;
     if (libraryId === null && !actualOwner(actor))
@@ -113,7 +127,7 @@ export function registerLibraryBrowse(
       !catalog.listBrowseLibraries(actor).some((library) => library.id === libraryId)
     )
       throw new DomainError('not-found', 404, 'Library is not available');
-    const category = query(request, 'category');
+    const category = query(request, 'category') ?? (snapshot ? 'games' : undefined);
     if (!category || !['games', 'saves', 'media', 'system_files'].includes(category))
       throw new DomainError('invalid-query', 400, 'Invalid category');
     const sort = query(request, 'sort') ?? 'name_asc';
@@ -191,6 +205,7 @@ export function registerLibraryBrowse(
       limit,
       includeRomDownload: includeRomDownload === 'true',
       ...(played ? { played: 'recent' as const } : {}),
+      ...(snapshot ? { all: true } : {}),
     };
     const fingerprint = createHash('sha256')
       .update(
@@ -265,8 +280,12 @@ export function registerLibraryBrowse(
       let size = source.size;
       if (!check?.online) {
         availability = 'offline';
-        catalog.updateSourcePresence(source.id, { availability, size, blocks: source.blocks });
-      } else if (root) {
+        // The folder's own check is already recorded; a snapshot does not rewrite every file in it.
+        if (!snapshot)
+          catalog.updateSourcePresence(source.id, { availability, size, blocks: source.blocks });
+      } else if (root && !snapshot) {
+        // A page checks each of its files. A snapshot can hold tens of thousands, so it keeps
+        // what the last scan found inside a folder that answered just now.
         let full: string | null = null;
         try {
           full = await resolveInside(root.path, source.relativePath, { pinnedRoot: true });
@@ -387,8 +406,27 @@ export function registerLibraryBrowse(
       nextCursor: page.next ? encodeBrowseCursor(fingerprint, page.next) : null,
     };
   };
-  app.get('/api/v1/browse', (request) => browse(request, false));
-  app.get('/api/v1/browse/find', (request) => browse(request, true));
+  app.get('/api/v1/browse', (request) => browse(request, 'page'));
+  app.get('/api/v1/browse/find', (request) => browse(request, 'find'));
+  app.get('/api/v1/browse/snapshot', async (request, reply) => {
+    const { items, systemCounts } = await browse(request, 'snapshot');
+    const body = JSON.stringify({
+      libraryId: scope(request) ?? null,
+      category: query(request, 'category') ?? 'games',
+      itemCount: items.length,
+      systemCounts,
+      items,
+    });
+    // The version is the content itself, so any change to any row, or to what this account
+    // may see, gives a new one, and nothing else does.
+    const version = createHash('sha256').update(body).digest('hex').slice(0, 32);
+    const etag = `"${version}"`;
+    reply.header('etag', etag).header('cache-control', 'private, no-cache');
+    if (notModified(request.headers['if-none-match'], etag)) return reply.code(304).send();
+    return reply
+      .type('application/json; charset=utf-8')
+      .send(`{"version":"${version}",${body.slice(1)}`);
+  });
   app.post('/api/v1/plays', async (request, reply) => {
     const actor = requireActor(request);
     if (actor.kind !== 'user')
@@ -462,6 +500,15 @@ export function registerLibraryBrowse(
       releaseRoots();
     }
   });
+}
+
+/** If-None-Match names this ETag, or any. Weak tags compare by their value. */
+export function notModified(header: string | string[] | undefined, etag: string): boolean {
+  if (!header) return false;
+  return (Array.isArray(header) ? header.join(',') : header)
+    .split(',')
+    .map((tag) => tag.trim().replace(/^W\//, ''))
+    .some((tag) => tag === '*' || tag === etag);
 }
 
 /** What is known of this account's time with a game: when it last played, and counts an app kept. */

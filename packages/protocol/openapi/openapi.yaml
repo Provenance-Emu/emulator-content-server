@@ -984,6 +984,41 @@ paths:
         '401': { description: Authentication required. }
         '403': { description: Read scope or owner authority required. }
         '404': { description: Scope or folder unavailable. }
+  /api/v1/browse/snapshot:
+    get:
+      operationId: browseLibrarySnapshot
+      tags: [Libraries and items]
+      security: [{ bearerAuth: [] }, {}]
+      description: >-
+        The whole authorized collection in one answer, so a client can list, filter and scroll a library
+        without paging. Rows have the same shape and access rules as browseLibrary, sorted by name; pictures
+        and files are still fetched on demand from the paths each row carries. Exactly one of libraryId or
+        unassigned=true is required. The answer is JSON, compressed with br or gzip when the request's
+        Accept-Encoding allows it. Its ETag and version change whenever any row changes: send the last ETag
+        in If-None-Match and an unchanged library answers 304 with no body. File availability comes from the
+        latest scan and a live check of each folder, not of each file; browseLibrary checks each file on its
+        page. See capabilities.features.librarySnapshot. The paged browseLibrary is unchanged.
+      parameters:
+        - { name: libraryId, in: query, schema: { type: string } }
+        - { name: unassigned, in: query, schema: { type: boolean }, description: Actual owner only. }
+        - { name: category, in: query, schema: { type: string, enum: [games, saves, media, system_files], default: games } }
+        - { name: rootId, in: query, schema: { type: string } }
+        - { name: includeRomDownload, in: query, schema: { type: boolean, default: false }, description: 'Include authorized ROM download summaries on uploaded game rows, as on browseLibrary.' }
+        - { name: If-None-Match, in: header, schema: { type: string, maxLength: 1024 }, description: The ETag of a snapshot the client already holds. }
+      responses:
+        '200':
+          description: Every authorized row in the scope. No absolute filesystem paths.
+          headers:
+            ETag: { schema: { type: string }, description: 'Strong validator, the quoted version.' }
+          content:
+            application/json:
+              example: {"version": "4b0d2c1e9a7f3b5d6c8e0a1f2b3c4d5e", "libraryId": "library-demo", "category": "games", "itemCount": 0, "systemCounts": [], "items": []}
+              schema: { $ref: '#/components/schemas/LibrarySnapshot' }
+        '304': { description: The library has not changed since the ETag in If-None-Match. }
+        '400': { description: Invalid query. }
+        '401': { description: Authentication required. }
+        '403': { description: Read scope or owner authority required. }
+        '404': { description: Scope or folder unavailable. }
   /api/v1/browse-libraries:
     get:
       operationId: browseLibraries
@@ -3173,6 +3208,7 @@ components:
         gameCompanions: { type: boolean, description: Supports companion discovery and authorized downloads. Inspect supportedKinds on each game. }
         gameCopySelection: { type: boolean, description: Supports game copy links and per-system ROM format negotiation. }
         sourceDetailsWrite: { type: boolean, description: Supports saving a game's title and details and cover from a device with saveSourceDetails and saveSourceCover. }
+        librarySnapshot: { type: boolean, description: "Supports browseLibrarySnapshot, the whole library in one compressed answer with an ETag." }
         localOwnerSignIn: { type: boolean, description: "The server wrote a local owner key this run, so localSignIn works from this computer." }
     PlayerCoreResource:
       type: object
@@ -4487,6 +4523,22 @@ components:
           description: Readable game counts across the scope before system selection and pagination, respecting search and folder.
           items: { $ref: '#/components/schemas/SystemCount' }
         nextCursor: { type: [string, 'null'], maxLength: 4096 }
+    LibrarySnapshot:
+      type: object
+      required: [version, libraryId, category, itemCount, systemCounts, items]
+      properties:
+        version: { type: string, description: Changes whenever any row changes. The ETag header is this value in quotes. }
+        libraryId: { type: [string, 'null'], description: Null for unassigned folders. }
+        category: { type: string, enum: [games, saves, media, system_files] }
+        itemCount: { type: integer, minimum: 0 }
+        systemCounts:
+          type: array
+          description: Readable game counts per system across the scope, for filter pills.
+          items: { $ref: '#/components/schemas/SystemCount' }
+        items:
+          type: array
+          description: Every row, sorted by name, in the browseLibrary row shape.
+          items: { $ref: '#/components/schemas/LibraryBrowseEntry' }
     SystemCount:
       type: object
       required: [systemId, count]

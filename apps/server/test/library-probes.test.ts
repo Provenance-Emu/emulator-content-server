@@ -605,3 +605,75 @@ test('unavailable or replaced roots retain cached media without probing replacem
     await f.dispose();
   }
 });
+
+test('a snapshot of 10,000 scanned files checks the folder once and no file', async () => {
+  let files = 0;
+  let roots = 0;
+  let online = true;
+  const f = await harness({
+    root: async () => {
+      roots++;
+      return { online, medium: 'internal' };
+    },
+    file: async () => {
+      files++;
+      return { availability: 'local', size: 1, blocks: 1 };
+    },
+  });
+  try {
+    const path = join(f.base, 'snapshot-root');
+    await mkdir(path);
+    const root = f.catalog.createContentRoot({
+      path,
+      label: 'Root',
+      libraryId: f.library.id,
+      actorId: f.owner.id,
+    });
+    f.catalog.applyInspection({
+      rootId: root.id,
+      actorId: f.owner.id,
+      online: true,
+      files: Array.from({ length: 10000 }, (_, i) => ({
+        relativePath: `${i}`,
+        displayName: `${i.toString().padStart(5, '0')}`,
+        kind: 'rom',
+        systemId: null,
+        size: 1,
+        blocks: 1,
+        availability: 'local',
+      })),
+    });
+    const url = `/api/v1/browse/snapshot?libraryId=${f.library.id}`;
+    const started = performance.now();
+    const first = await f.app.inject({ url });
+    const took = performance.now() - started;
+    assert.equal(first.statusCode, 200, first.body);
+    const snapshot = first.json();
+    assert.equal(snapshot.itemCount, 10000);
+    assert.equal(files, 0);
+    assert.equal(roots, 1);
+    assert.equal(first.body.includes(path), false);
+    assert.ok(
+      snapshot.items.every(
+        (entry: { source: { availability: string } }) => entry.source.availability === 'local',
+      ),
+    );
+    assert.ok(took < 10000, `snapshot took ${Math.round(took)} ms`);
+    // A folder that stops answering marks every file in it offline, and changes the version.
+    online = false;
+    const offline = await f.app.inject({
+      url,
+      headers: { 'if-none-match': String(first.headers.etag) },
+    });
+    assert.equal(offline.statusCode, 200);
+    assert.ok(
+      offline
+        .json()
+        .items.every(
+          (entry: { source: { availability: string } }) => entry.source.availability === 'offline',
+        ),
+    );
+  } finally {
+    await f.dispose();
+  }
+});

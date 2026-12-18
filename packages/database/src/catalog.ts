@@ -742,8 +742,10 @@ export class CatalogDatabase {
   } {
     return this.transaction(() => {
       const keys = browseKeys(this.db, input);
-      const more = !input.played && keys.length > input.limit;
-      const selected = keys.slice(0, input.limit);
+      const more = !input.played && !input.all && keys.length > input.limit;
+      const selected = input.all ? keys : keys.slice(0, input.limit);
+      // A whole-library snapshot reads its rows in three queries, not one per row.
+      const bulk = input.all ? this.browseRows(selected) : null;
       const downloads = input.includeRomDownload
         ? browseRomDownloads(
             this.db,
@@ -780,23 +782,27 @@ export class CatalogDatabase {
             }
           : {};
         if (key.entity_type === 'item') {
-          const item = this.getItem(key.id);
+          const item = bulk ? (bulk.items.get(key.id) ?? null) : this.getItem(key.id);
           if (!item) throw new DomainError('not-found', 404, 'Item not found');
           return {
             entityType: 'item',
             item,
-            previewAsset: key.preview_id ? this.getAsset(key.preview_id) : null,
+            previewAsset: key.preview_id
+              ? bulk
+                ? (bulk.assets.get(key.preview_id) ?? null)
+                : this.getAsset(key.preview_id)
+              : null,
             ...(downloads ? { romDownload: downloads.get(item.id) } : {}),
             ...personal,
             ...played,
           };
         }
         if (key.entity_type === 'source') {
-          const source = this.getSource(key.id);
+          const source = bulk ? (bulk.sources.get(key.id) ?? null) : this.getSource(key.id);
           if (!source) throw new DomainError('not-found', 404, 'Source not found');
           return { entityType: 'source', source, ...personal, ...played };
         }
-        const asset = this.getAsset(key.id);
+        const asset = bulk ? (bulk.assets.get(key.id) ?? null) : this.getAsset(key.id);
         if (!asset) throw new DomainError('not-found', 404, 'Asset not found');
         const item = this.getItem(asset.itemId);
         if (!item) throw new DomainError('not-found', 404, 'Item not found');
@@ -809,6 +815,36 @@ export class CatalogDatabase {
         next: more && last ? { entityType: last.entity_type, id: last.id } : null,
       };
     });
+  }
+
+  /** The records behind many browse keys at once. */
+  private browseRows(keys: { entity_type: string; id: string; preview_id: string | null }[]) {
+    const ids = (type: string) =>
+      JSON.stringify(keys.filter((key) => key.entity_type === type).map((key) => key.id));
+    const sources = new Map<string, SourceFileRecord>();
+    for (const row of this.db
+      .prepare(`SELECT s.*, r.library_id, ${sourceMatchColumns}
+        FROM live_source_files s JOIN content_roots r ON r.id = s.root_id
+        WHERE s.id IN (SELECT value FROM json_each(?))`)
+      .all(ids('source')) as unknown as SourceRow[])
+      sources.set(row.id, mapSource(row));
+    const items = new Map<string, ItemRecord>();
+    for (const row of this.db
+      .prepare('SELECT * FROM items WHERE id IN (SELECT value FROM json_each(?))')
+      .all(ids('item')) as unknown as ItemRow[])
+      items.set(row.id, mapItem(row));
+    const assets = new Map<string, AssetRecord>();
+    const assetIds = keys
+      .filter((key) => key.entity_type === 'asset')
+      .map((key) => key.id)
+      .concat(keys.flatMap((key) => (key.preview_id ? [key.preview_id] : [])));
+    for (const row of this.db
+      .prepare(
+        'SELECT * FROM assets WHERE deleted_at IS NULL AND id IN (SELECT value FROM json_each(?))',
+      )
+      .all(JSON.stringify(assetIds)) as unknown as AssetRow[])
+      assets.set(row.id, mapAsset(row));
+    return { sources, items, assets };
   }
 
   listContentRootSummaries(filter: RootSummaryFilter): ContentRootSummaryRecord[] {

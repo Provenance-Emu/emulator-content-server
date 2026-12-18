@@ -85,6 +85,7 @@ import type {
   LibraryList,
   LibraryMemberList,
   LibraryOverview,
+  LibrarySnapshot,
   Manifest,
   MatchingOptions,
   MatchingPluginList,
@@ -664,6 +665,34 @@ export class ContentClient {
     );
     validateBrowsePage(page);
     return page;
+  }
+
+  /**
+   * The whole library in one compressed answer, so a device can filter and scroll it without
+   * paging. Pass the `version` you already hold and an unchanged library returns `null`.
+   * Check `capabilities().features.librarySnapshot`; an older server answers 404.
+   */
+  async browseSnapshot(
+    query: {
+      libraryId?: string;
+      unassigned?: true;
+      category?: LibrarySnapshot['category'];
+      rootId?: string;
+      includeRomDownload?: boolean;
+    },
+    version?: string,
+    signal?: AbortSignal,
+  ): Promise<LibrarySnapshot | null> {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query))
+      if (value !== undefined) params.set(key, String(value));
+    const response = await fetch(this.url(`/api/v1/browse/snapshot?${params}`), {
+      headers: { ...this.headers(), ...(version ? { 'if-none-match': `"${version}"` } : {}) },
+      signal: this.requestSignal(signal),
+    });
+    if (response.status === 304) return null;
+    if (!response.ok) throw await failure(response);
+    return (await response.json()) as LibrarySnapshot;
   }
 
   /**

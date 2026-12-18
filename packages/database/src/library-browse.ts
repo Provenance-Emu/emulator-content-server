@@ -29,6 +29,8 @@ export interface BrowseSelection {
   includeRomDownload?: boolean;
   /** Only what this account has played, most recent first. One page, no cursor. */
   played?: 'recent';
+  /** Every row in one page, for a whole-library snapshot. `limit` and `position` do not apply. */
+  all?: boolean;
 }
 /** Plays kept for an account. Older ones fall off as new games are played. */
 export const PLAY_HISTORY_LIMIT = 200;
@@ -78,7 +80,7 @@ export interface ContentRootSummaryRecord extends ContentRootRecord {
 // SQL owns selection and pagination. Only the selected page is hydrated into domain records.
 
 function projectionFor(input: BrowseSelection): { projection: string; params: SQLInputValue[] } {
-  if (!Number.isSafeInteger(input.limit) || input.limit < 1 || input.limit > 100)
+  if (!input.all && (!Number.isSafeInteger(input.limit) || input.limit < 1 || input.limit > 100))
     throw new DomainError('invalid-query', 400, 'Browse limit must be between 1 and 100');
   const actor = input.actor;
   const guest = actor.kind === 'guest';
@@ -243,7 +245,7 @@ export function browseKeys(
   const direction = input.sort === 'name_desc' ? 'DESC' : 'ASC';
   const comparison = input.sort === 'name_desc' ? '<' : '>';
   let after = '';
-  if (input.position) {
+  if (input.position && !input.all) {
     const anchor = db
       .prepare(`${projection} SELECT folded_name FROM eligible WHERE entity_type = ? AND id = ?`)
       .get(...params, input.position.entityType, input.position.id) as
@@ -254,14 +256,17 @@ export function browseKeys(
     after = `WHERE (folded_name, entity_type, id) ${comparison} (?, ?, ?)`;
     params.push(anchor.folded_name, input.position.entityType, input.position.id);
   }
-  return db
-    .prepare(`${projection} SELECT entity_type, id, preview_id FROM eligible ${after}
+  return (
+    db
+      .prepare(`${projection} SELECT entity_type, id, preview_id FROM eligible ${after}
     ORDER BY folded_name ${direction}, entity_type ${direction}, id ${direction} LIMIT ?`)
-    .all(...params, input.limit + 1) as Array<{
-    entity_type: BrowsePosition['entityType'];
-    id: string;
-    preview_id: string | null;
-  }>;
+      // SQLite reads a negative limit as no limit.
+      .all(...params, input.all ? -1 : input.limit + 1) as Array<{
+      entity_type: BrowsePosition['entityType'];
+      id: string;
+      preview_id: string | null;
+    }>
+  );
 }
 
 export function browseRomDownloads(

@@ -410,3 +410,71 @@ test('item-scoped guests upload to their existing item but cannot create global 
     await f.dispose();
   }
 });
+
+test('a snapshot lists the whole library at once and answers 304 while nothing changed', async () => {
+  const f = await libraryFixture({ localTrust: false });
+  try {
+    for (let i = 0; i < 230; i++) f.item(`Game ${i.toString().padStart(3, '0')}`);
+    const url = `/api/v1/browse/snapshot?libraryId=${f.library.id}`;
+    const first = await f.app.inject({ url, headers: f.auth });
+    assert.equal(first.statusCode, 200, first.body);
+    const snapshot = first.json();
+    assert.equal(snapshot.itemCount, 230);
+    assert.equal(snapshot.items.length, 230);
+    assert.equal(snapshot.category, 'games');
+    assert.equal(snapshot.libraryId, f.library.id);
+    assert.deepEqual(snapshot.systemCounts, [{ systemId: 'com.provenance.nes', count: 230 }]);
+    assert.equal(first.headers.etag, `"${snapshot.version}"`);
+    assert.match(String(first.headers['cache-control']), /no-cache/);
+    // The same rows, in the same order and shape, as paging through browse.
+    const paged: unknown[] = [];
+    let cursor: string | null = '';
+    while (cursor !== null) {
+      const page: LightMyRequestResponse = await f.app.inject({
+        url: `/api/v1/browse?libraryId=${f.library.id}&category=games&limit=100${cursor ? `&cursor=${cursor}` : ''}`,
+        headers: f.auth,
+      });
+      paged.push(...page.json().items);
+      cursor = page.json().nextCursor;
+    }
+    assert.deepEqual(snapshot.items, paged);
+
+    const same = await f.app.inject({
+      url,
+      headers: { ...f.auth, 'if-none-match': `W/"stale", ${first.headers.etag}` },
+    });
+    assert.equal(same.statusCode, 304);
+    assert.equal(same.body, '');
+    assert.equal(same.headers.etag, first.headers.etag);
+
+    f.item('Added Later');
+    const changed = await f.app.inject({
+      url,
+      headers: { ...f.auth, 'if-none-match': String(first.headers.etag) },
+    });
+    assert.equal(changed.statusCode, 200);
+    assert.equal(changed.json().itemCount, 231);
+    assert.notEqual(changed.json().version, snapshot.version);
+
+    const compressed = await f.app.inject({
+      url,
+      headers: { ...f.auth, 'accept-encoding': 'gzip' },
+    });
+    assert.equal(compressed.headers['content-encoding'], 'gzip');
+    assert.ok(compressed.rawPayload.length < Buffer.byteLength(changed.body) / 4);
+
+    for (const extra of ['cursor=abc', 'limit=10', 'search=game', 'systemIds=unknown'])
+      assert.equal(
+        (await f.app.inject({ url: `${url}&${extra}`, headers: f.auth })).statusCode,
+        400,
+        extra,
+      );
+    assert.equal(
+      (await f.app.inject({ url: '/api/v1/browse/snapshot', headers: f.auth })).statusCode,
+      400,
+    );
+    assert.equal((await f.app.inject({ url })).statusCode, 401);
+  } finally {
+    await f.dispose();
+  }
+});
