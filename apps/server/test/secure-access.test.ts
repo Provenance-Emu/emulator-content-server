@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { X509Certificate } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { request as httpsRequest } from 'node:https';
+import { createServer as createNetServer, connect as netConnect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -400,3 +401,39 @@ test('calls to open the secure address at the same time share one listener', asy
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('shutting down while the secure address opens leaves no port listening', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'ecs-secure-'));
+  const server = await openServer({ dataDir: dir, loginLimit: 50 });
+  try {
+    await server.app.listen({ host: '127.0.0.1', port: 0 });
+    const port = await freePort();
+    const opening = server.holdSecureAddress({ host: '127.0.0.1', port });
+    await server.close();
+    await opening;
+    assert.equal(await accepts(port), false);
+    assert.equal(await server.holdSecureAddress({ host: '127.0.0.1', port }), false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+async function freePort(): Promise<number> {
+  const probe = createNetServer();
+  await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve));
+  const address = probe.address();
+  await new Promise<void>((resolve) => probe.close(() => resolve()));
+  assert.ok(address && typeof address === 'object');
+  return address.port;
+}
+
+function accepts(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = netConnect({ host: '127.0.0.1', port });
+    socket.once('connect', () => {
+      socket.destroy();
+      resolve(true);
+    });
+    socket.once('error', () => resolve(false));
+  });
+}

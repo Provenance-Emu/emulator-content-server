@@ -204,6 +204,8 @@ export async function openServer(options: OpenServerOptions): Promise<{
   /** The host the secure listener was bound to, preferred when the certificate covers it. */
   let secureHost: string | undefined;
   let secureOpening: Promise<boolean> | null = null;
+  /** Set once shutdown starts, so no secure listener opens after it. */
+  let closing = false;
   return {
     app,
     catalog,
@@ -217,6 +219,7 @@ export async function openServer(options: OpenServerOptions): Promise<{
      * not be opened; the server keeps running on plain HTTP either way.
      */
     holdSecureAddress: async (listen: { host: string; port: number }) => {
+      if (closing) return false;
       if (context.secureAccess) return true;
       // Calls made while one is opening share it, so a second listener is never bound and lost.
       if (!secureOpening) {
@@ -255,6 +258,9 @@ export async function openServer(options: OpenServerOptions): Promise<{
       await context.localOwnerKey?.remove();
       await closeLoopbackListener(loopback);
       loopback = null;
+      closing = true;
+      // A listener still opening binds after this, so wait for it and close it too.
+      await secureOpening?.catch(() => false);
       await context.secureAccess?.close();
       context.secureAccess = null;
       await app.close();

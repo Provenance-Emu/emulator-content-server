@@ -478,12 +478,16 @@ function listenConfig(): {
 }
 
 function httpsPort(host: string, port: number, publicInternet: boolean): number | null {
+  const explicit = value('--https-port');
+  // A bare `--https-port` would otherwise read as absent and quietly take the default port.
+  if (has('--https-port') && (!explicit || explicit.startsWith('--')))
+    throw new Error('--https-port requires a port number');
   return selectHttpsPort({
     host,
     port,
     publicInternet,
     disabled: has('--no-https') || process.env.ECS_HTTPS === '0',
-    explicit: value('--https-port') ?? process.env.ECS_HTTPS_PORT,
+    explicit: explicit ?? process.env.ECS_HTTPS_PORT,
   });
 }
 
