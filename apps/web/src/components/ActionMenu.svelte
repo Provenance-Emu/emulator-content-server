@@ -10,7 +10,7 @@
 <script lang="ts">
   // The less frequent actions of one row, behind a single "More" button.
   // A native popover sits in the top layer, so a scrolling table never clips it.
-  import { menuWasOpen } from '../lib/action-menu';
+  import { menuWasOpen, scrollMovesTrigger } from '../lib/action-menu';
   import Icon from './Icon.svelte';
 
   let { label, actions }: { label: string; actions: MenuAction[] } = $props();
@@ -88,11 +88,15 @@
     // focus back to the trigger rather than leave it on a button that is no longer shown, without
     // scrolling the page back to where the reader just left.
     const close = () => hide(!!menu && menu.contains(document.activeElement), true);
+    // The menu's own list scrolls when it is taller than the window; that leaves it open.
+    const scrolled = (event: Event) => {
+      if (scrollMovesTrigger(menu, event.target)) close();
+    };
     window.addEventListener('resize', close);
-    window.addEventListener('scroll', close, true);
+    window.addEventListener('scroll', scrolled, true);
     return () => {
       window.removeEventListener('resize', close);
-      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('scroll', scrolled, true);
     };
   });
 </script>
