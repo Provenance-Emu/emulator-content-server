@@ -2932,7 +2932,8 @@ details[open] > summary::before {
   position: fixed;
   inset: auto;
   margin: 0;
-  min-width: 13rem;
+  /* Never wider than the window, so a narrow or zoomed-in view doesn't cut off the right side. */
+  min-width: min(13rem, calc(100vw - 1rem));
   max-width: min(20rem, calc(100vw - 1rem));
   /* On a short window or at high zoom the menu scrolls inside, so every action stays reachable. */
   max-height: calc(100dvh - 1rem);
