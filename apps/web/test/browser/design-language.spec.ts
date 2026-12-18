@@ -45,7 +45,7 @@ for (const device of [
       const add = page.getByRole('button', { name: 'Add destination', exact: true });
       await expect(add).toBeVisible();
       const height = (await add.boundingBox())?.height ?? 0;
-      expect(height).toBeGreaterThanOrEqual(device.hasTouch ? 44 : 36);
+      expect(height).toBeGreaterThanOrEqual(device.hasTouch ? 44 : 32);
       if (!device.hasTouch) expect(height).toBeLessThan(44);
       fixture.requests.length = 0;
       await add.click();
@@ -55,7 +55,7 @@ for (const device of [
       const entry = picker.getByRole('button', { name: 'Handheld games', exact: true });
       await expect(entry).toBeVisible();
       expect((await entry.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(
-        device.hasTouch ? 44 : 36,
+        device.hasTouch ? 44 : 32,
       );
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),

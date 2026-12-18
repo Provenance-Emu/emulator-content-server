@@ -23,7 +23,7 @@
 {/if}
 
 <style>
-  .update-prompt { padding: 0.75rem 1rem; margin-block-end: 1rem; border: 1px solid currentColor; border-radius: 0.5rem; }
+  .update-prompt { padding: var(--space-3) var(--space-4); margin-block-end: var(--space-4); border: var(--border-width) solid currentColor; border-radius: var(--radius-control); }
   .update-prompt p:first-child { margin-top: 0; }
   .update-prompt div { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 </style>

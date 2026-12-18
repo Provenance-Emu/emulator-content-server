@@ -11,12 +11,29 @@ Emulation Server is a compact utility for people finding and organizing their ga
 | Text, backgrounds, borders | `--color-text`, `--color-text-muted`, `--color-canvas`, `--color-surface`, `--color-surface-inset`, `--color-surface-muted`, `--color-border`, `--color-border-strong` |
 | Buttons and selection | `--color-control*`, `--color-primary*`, `--color-on-primary`, `--color-selected*`, `--color-accent` |
 | Feedback | `--color-danger`, `--color-success` |
-| Type | `--font-body`, `--font-mono`, `--text-body`, `--text-label`, `--text-small`, `--leading-body`, `--weight-medium`, `--weight-semibold` |
+| Type | `--font-body`, `--font-mono`, `--text-small`, `--text-label`, `--text-body`, `--text-title`, `--text-heading`, `--text-display`, `--leading-body`, `--weight-medium`, `--weight-semibold` |
 | Rhythm and panels | `--space-1` through `--space-6`, `--space-8`, `--panel-padding`, `--content-measure` |
 | Shape | `--border-width`, `--radius-sm`, `--radius-control`, `--radius-panel`, `--radius-dialog`, `--radius-pill` |
-| Controls | `--control-height-touch`, `--control-height-desktop`, `--control-padding-block`, `--control-padding-inline` |
+| Controls | `--control-height-touch`, `--control-height-desktop`, `--control-height-compact`, `--control-padding-block`, `--control-padding-inline` |
 | Focus and motion | `--focus-width`, `--focus-offset`, `--focus-color`, `--motion-control`, `--motion-surface`, `--ease-out` |
 | Depth | `--shadow-control`, `--shadow-panel`, `--shadow-raised`, `--shadow-popover`, `--color-highlight`, `--color-hover`, `--color-sidebar` |
+
+### Controls and type scale
+
+There are six text sizes and no others: `--text-small` (12px, captions and pills), `--text-label` (13px, controls, table cells and secondary text), `--text-body` (15px), `--text-title` (17px, panel and card titles), `--text-heading` (22px, big numbers and sign-in) and `--text-display` (a page's `h1`). A component never writes a size of its own; pick the nearest step.
+
+Buttons come in three heights. On a mouse every control is `--control-height-desktop` (32px) everywhere, not only inside an opted-in area; touch keeps `--control-height-touch` (44px). A button inside a table row, a card header or a menu row is one step smaller: `--control-height-compact` (28px), which `td > button`, `.cell-actions` and `button.small` give it. Buttons are flat: a fill, a hairline and no shadow, so a row of them reads as one group. Variants:
+
+| Class | Use |
+| --- | --- |
+| (none) | An ordinary action. |
+| `primary` | The one action the screen or row is for. At most one per row and one per page heading. |
+| `secondary`, `quiet` | A lighter action beside a primary; `quiet` drops the border too. |
+| `danger` | Removes or disconnects something; red text, or a red fill with `primary`. |
+| `small` | The compact height outside a table. |
+| `icon-only` | A square button with an `aria-label` and a `title`. |
+
+A row shows its main action and puts the rest behind one **More** button (`components/ActionMenu.svelte`). Row actions sit side by side on one line, right-aligned (`.row-actions`), never stacked at different widths.
 
 ### Surfaces, depth and motion
 
@@ -95,6 +112,7 @@ While a game runs it owns the window (`.browser-player.playing`): the page is da
 
 - **Activity** (`Audit.svelte`) is a list of sentences (`lib/audit-labels.ts`), who did it and when; the recorded code and identifiers are under **Details**. A refused sign-in is marked.
 - **Libraries** never folds away a folder that belongs to no library.
+- **Scans & details** shows each folder as one row: its name (an app's iCloud container reads as `iCloud › App`), a status pill with one line under it, the game count, details and covers as percent meters, then one action (**Check files** when the last file check failed, else **Review** when a lookup stopped or failed or left matches to review, else **Look up details** while anything is missing, else **Check files**) and **More** for the rest, including watching, organization and disc compression (CHD).
 - **This browser** (`BrowserSettings.svelte`) is about the device in hand, not the server, and everyone can open it. It gives the steps to install the interface as an app in this browser, asks the browser to keep saved data, and says where to switch on an ability that is missing. A page cannot flip a browser's own settings, so `lib/this-browser.ts` words the steps per browser; detection stays in `lib/browser-features.ts`. The desktop app hides the page. The sidebar's **Install app** row leads here until the interface is opened as an installed app.
 - The interface is installable: `public/manifest.webmanifest`, the icons beside it, and `public/sw.js`, which keeps only the interface's own files so an installed copy opens and reports an unreachable server. It never stores an API answer or the player, and browsers run it only at an https address or on the server's own computer.
 
@@ -118,7 +136,7 @@ A game stays open when a rename or new details sort it somewhere else in the col
 
 Existing `--ink`, `--ink-dim`, `--paper`, `--panel`, `--line`, `--accent`, and `--warn` are compatibility aliases. Prefer semantic tokens in new components. Apply theme overrides to `:root`; scoped overrides can directly use the compatibility names where old components need them.
 
-Touch controls are at least 2.75rem (44px at the default font size). `.compact-controls` opts a subtree into 2.25rem mouse controls only on wide screens with a fine pointer, hover, and no coarse pointer. Settings and FolderPicker use this class; collection controls retain the same density through their shared selectors. Never shrink coarse-pointer targets to fit a layout. `label.check` gives a checkbox its full labelled hit area.
+Touch controls are at least 2.75rem (44px at the default font size). On wide screens with a fine pointer, hover, and no coarse pointer, the whole interface uses 2rem (32px) mouse controls; `.compact-controls` is kept for older markup and changes nothing further. Never shrink coarse-pointer targets to fit a layout. `label.check` gives a checkbox its full labelled hit area.
 
 ## Shared pieces
 
@@ -128,6 +146,9 @@ Touch controls are at least 2.75rem (44px at the default font size). `.compact-c
 - `components/MatchMetadata.svelte`: matching cards show familiar game details first. Technical identifiers, catalog references, and verification provenance stay under the native “Match evidence” disclosure, with descriptive labels. Preserve the “Matches saved game details” label for candidates anchored to a saved selection.
 - `.settings-form` and `.settings-fields`: forms place actions below a wrapping group of fields. Fieldsets keep their native disabled behavior; controls stay bounded and stretch to fit narrow screens. Labels, help, feedback surfaces, and spacing use the shared tokens.
 - `.ui-navigation`: native navigation buttons with transparent resting surfaces and shared `aria-current` selection. Used by Settings and folder Places. Use the right `aria-current` value for the context (`page` or `location`). Component CSS owns orientation and wrapping.
+- `components/ActionMenu.svelte`: the **More** button for a row's less frequent actions. Pass `label` ("More actions for <name>") and `actions`, each a `label`, an optional one-line `detail`, `disabled` and `onselect`. It is a native popover in the top layer, so a scrolling table never clips it; arrow keys, Home and End move, Escape closes and returns focus to the button, and opening a dialog from an item returns focus there too. End a label with … when the item opens a dialog.
+- `.status-pill` with `active`, `attention`, `positive` or `danger`: one or two words of state with a dot, the detail in a `small` under it. `lib/library-overview.ts` `folderStatus` decides a folder's.
+- `.meter` with `.meter-track` and `.meter-fill`: a percent over a thin bar for coverage, such as how many games have details.
 - `.ui-actions`: wrapping action row aligned to the end, with shared spacing. FolderPicker stretches its buttons on phones. Keep main actions in normal document order; use the existing `primary` class sparingly.
 - Matching screens use `.matching-page` for regular vertical rhythm, `.matching-primary-actions` for the main action pair, `.matching-actions` for related controls, `.matching-fields` and `.matching-field` for consistent forms, and `.matching-check` for full-size checkbox rows. Use one `.matching-options-disclosure` per screen for secondary provider and matching settings; keep current job progress directly below the activity picker. Less frequent library actions use a compact disclosure. `.matching-result-list` and `.matching-card-grid` style repeated matches. These patterns use semantic theme tokens and retain native controls.
 
@@ -147,7 +168,7 @@ Keep component-specific grids and scroll regions in scoped CSS. Use tokens for t
 
 This first pass audited global styles, Settings, Storage, Locations, FolderPicker, and existing tabs. It removes repeated palette declarations, duplicated tab keyboard handlers, local folder-picker control sizing, and redundant Locations overflow styles. FolderPicker and Storage demonstrate semantic tokens; Settings uses shared navigation. Other feature-specific surfaces and bespoke dimensions remain for later small batches. No framework or dependency was added.
 
-`test/browser/design-language.spec.ts` uses ephemeral generated fixtures at desktop and touch-phone sizes. It checks tab navigation, 36px/44px density, bounded overflow, theme propagation, Escape focus return, and absence of writes while browsing. Its screenshots record the representative picker at both sizes. Run the web Svelte check and production build before this focused browser check. Existing folder tests cover registration, failures, and write-target safety.
+`test/browser/design-language.spec.ts` uses ephemeral generated fixtures at desktop and touch-phone sizes. It checks tab navigation, 32px/44px density, bounded overflow, theme propagation, Escape focus return, and absence of writes while browsing. Its screenshots record the representative picker at both sizes. Run the web Svelte check and production build before this focused browser check. Existing folder tests cover registration, failures, and write-target safety.
 
 The second pass applies FormField to Devices and Access, and InlineNotice to Devices, Access, and storage feedback. It keeps all existing form labels, button actions, defaults, validation attributes, and request logic. Helper text now has explicit control associations; long controls shrink within the page. Both components use global classes in `app.css`, so theme and spacing changes reach every instance.
 

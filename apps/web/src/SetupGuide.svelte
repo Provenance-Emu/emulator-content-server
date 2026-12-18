@@ -276,7 +276,7 @@
     margin: clamp(1rem, 5vh, 4rem) auto;
     padding: clamp(1.25rem, 4vw, 2.5rem);
     border: 1px solid var(--line);
-    border-radius: 0.75rem;
+    border-radius: var(--radius-panel);
     background: var(--panel, transparent);
   }
   .setup-guide-header h1 {
@@ -293,7 +293,7 @@
     flex: 1;
     display: grid;
     gap: 0.35rem;
-    font-size: 0.75rem;
+    font-size: var(--text-small);
     color: var(--dim);
   }
   nav li > span:first-child {
@@ -312,7 +312,7 @@
     border-color: currentColor;
   }
   .setup-step-count {
-    font-size: 0.8rem;
+    font-size: var(--text-label);
     color: var(--dim);
   }
   .setup-guide-body {

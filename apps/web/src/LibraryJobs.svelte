@@ -156,7 +156,7 @@
   .activity-note { font-size: var(--text-small); }
   .matching-result-list button { flex: none; white-space: nowrap; }
   .result-filter { display: flex; flex-wrap: wrap; gap: var(--space-2); }
-  .result-filter button { min-height: 2.25rem; padding: 0 var(--space-3); border-radius: 999px; font-size: var(--text-small); }
+  .result-filter button { min-height: var(--control-height); padding: 0 var(--space-3); border-radius: var(--radius-pill); font-size: var(--text-small); }
   .result-filter button.active { background: var(--color-selected); border-color: var(--color-selected-border); color: var(--color-selected-text); }
   .review-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); }
   .activity-review h3 { margin: 0; overflow-wrap: anywhere; }

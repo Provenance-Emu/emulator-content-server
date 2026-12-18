@@ -117,7 +117,7 @@
 <style>
   section { margin-block: 1.5rem; }
   .plugin-list { display: grid; gap: .75rem; margin-block: .75rem; }
-  article { border: 1px solid var(--border, #7775); border-radius: .5rem; padding: 1rem; }
+  article { border: var(--border-width) solid var(--color-border); border-radius: var(--radius-control); padding: var(--space-4); }
   article h3 { margin-top: 0; }
   .plugin-id { overflow-wrap: anywhere; }
 </style>
