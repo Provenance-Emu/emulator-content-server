@@ -9,6 +9,7 @@ import {
   folderName,
   folderNames,
   folderStatus,
+  matchesLookupId,
   missingCount,
   overviewTotals,
   reviewLookupId,
@@ -169,6 +170,20 @@ test('a stopped lookup is one the server interrupted or the latest that failed',
   assert.equal(stoppedLookupId(folder({ automatic: { jobState: 'failed' } })), undefined);
 });
 
+test('a lookup paused by a storage failure counts as stopped before the server records it', () => {
+  const paused = folder({ automatic: { jobId: 'paused', jobState: 'interrupted' } });
+  assert.equal(stoppedLookupId(paused), 'paused');
+  assert.equal(reviewLookupId(paused), 'paused');
+  assert.deepEqual(folderActions(paused, { scanState: 'idle' }), {
+    primary: 'review',
+    more: ['scan', 'match'],
+  });
+  assert.deepEqual(folderStatus(true, paused, undefined), {
+    label: 'Needs review',
+    tone: 'attention',
+  });
+});
+
 test('each row leads with the work its status asks for and keeps the rest under More', () => {
   const idle = { scanState: 'idle' };
   const failed = { scanState: 'failed' };
@@ -204,11 +219,11 @@ test('a finished lookup with matches to review leads with Review and opens that 
   const reviewed = folder({ automatic: { jobId: 'done', jobState: 'completed', review: 2 } });
   assert.equal(reviewLookupId(reviewed), 'done');
   assert.deepEqual(folderActions(reviewed, idle), { primary: 'review', more: ['scan', 'match'] });
-  // A stopped lookup is the one to open even when another left matches to review.
-  assert.equal(
-    reviewLookupId(folder({ automatic: { stoppedJobId: 'stopped', jobId: 'done', review: 2 } })),
-    'stopped',
-  );
+  // A stopped lookup is the one to open even when another left matches to review; the newer
+  // lookup's matches stay reachable by their own id.
+  const both = folder({ automatic: { stoppedJobId: 'stopped', jobId: 'done', review: 2 } });
+  assert.equal(reviewLookupId(both), 'stopped');
+  assert.equal(matchesLookupId(both), 'done');
   // Nothing to review, or no lookup to open: no Review.
   assert.equal(reviewLookupId(folder({ automatic: { jobId: 'done', review: 0 } })), undefined);
   assert.equal(reviewLookupId(folder({ automatic: { review: 2 } })), undefined);

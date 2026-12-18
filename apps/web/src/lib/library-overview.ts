@@ -74,13 +74,22 @@ interface FolderScan {
 }
 
 /**
- * The lookup the owner should review: one the server interrupted, or the latest when it failed.
- * A failed lookup has a job id but is not counted as interrupted, so both count here.
+ * The lookup the owner should review: one the server interrupted, or the latest when it failed or
+ * shows as interrupted. A failed lookup is not counted as interrupted, and a lookup paused by a
+ * storage failure shows as interrupted before the server can record it, so all three count here.
  */
 export function stoppedLookupId(folder: LibraryOverviewFolder): string | undefined {
   const { stoppedJobId, jobId, jobState } = folder.automatic;
   if (typeof stoppedJobId === 'string') return stoppedJobId;
-  if (jobState === 'failed' && typeof jobId === 'string') return jobId;
+  if ((jobState === 'failed' || jobState === 'interrupted') && typeof jobId === 'string')
+    return jobId;
+  return undefined;
+}
+
+/** The latest lookup when it left matches to review, whether or not a stopped one leads the row. */
+export function matchesLookupId(folder: LibraryOverviewFolder): string | undefined {
+  const { jobId, review } = folder.automatic;
+  if (typeof review === 'number' && review > 0 && typeof jobId === 'string') return jobId;
   return undefined;
 }
 
@@ -89,11 +98,7 @@ export function stoppedLookupId(folder: LibraryOverviewFolder): string | undefin
  * lookup when it left matches to review. Undefined when there is nothing to open.
  */
 export function reviewLookupId(folder: LibraryOverviewFolder): string | undefined {
-  const stopped = stoppedLookupId(folder);
-  if (stopped !== undefined) return stopped;
-  const { jobId, review } = folder.automatic;
-  if (typeof review === 'number' && review > 0 && typeof jobId === 'string') return jobId;
-  return undefined;
+  return stoppedLookupId(folder) ?? matchesLookupId(folder);
 }
 
 /** When a folder's files were last checked: month and day, with the year when it isn't this one. */
