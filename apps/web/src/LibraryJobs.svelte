@@ -52,9 +52,12 @@
     if(filter!=='review'){filter='review';await controller.filter('review');}
     fast=true;
     // Every game waiting for a decision, not only the first page.
-    while($controller.nextCursor&&fast&&!$controller.failure){const before=$controller.items.length;await controller.more();if($controller.items.length===before)break;}
+    // A page can come back empty when a refresh replaced it meanwhile, so only stop after a few.
+    let stalls=0;
+    while($controller.nextCursor&&fast&&!$controller.failure&&stalls<3){const before=$controller.items.length;await controller.more();if($controller.items.length!==before)stalls=0;else if(++stalls<3)await new Promise(r=>setTimeout(r,300));}
   }
-  function closeFast(){fast=false;void controller.refresh();}
+  // The reviewed marks go out before the results are read again, so the list shows them.
+  async function closeFast(){fast=false;await fastReview?.finish();void controller.refresh();}
   const selected=$derived($controller.jobs.find(job=>job.id===$controller.selectedId));
   const active=$derived(selected&&['queued','running'].includes(selected.state));
   const canMatch=$derived(ready&&plugins.some(p=>p.kind==='provider'&&providerIds.includes(p.id)&&(!p.network||online)));
