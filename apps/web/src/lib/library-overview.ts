@@ -84,6 +84,26 @@ export function stoppedLookupId(folder: LibraryOverviewFolder): string | undefin
   return undefined;
 }
 
+/**
+ * The lookup whose results the row's Review opens: a stopped one first, otherwise the latest
+ * lookup when it left matches to review. Undefined when there is nothing to open.
+ */
+export function reviewLookupId(folder: LibraryOverviewFolder): string | undefined {
+  const stopped = stoppedLookupId(folder);
+  if (stopped !== undefined) return stopped;
+  const { jobId, review } = folder.automatic;
+  if (typeof review === 'number' && review > 0 && typeof jobId === 'string') return jobId;
+  return undefined;
+}
+
+/** When a folder's files were last checked: month and day, with the year when it isn't this one. */
+export function checkedDate(iso: string, now: Date = new Date()): string {
+  const date = new Date(iso);
+  const options: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric' };
+  if (date.getFullYear() !== now.getFullYear()) options.year = 'numeric';
+  return date.toLocaleDateString(undefined, options);
+}
+
 export type FolderAction = 'review' | 'scan' | 'match';
 export interface FolderActions {
   /** The one button the row shows. */
@@ -94,14 +114,14 @@ export interface FolderActions {
 
 /**
  * Which work a folder's row leads with. A failed file check comes first, since its status asks to
- * check files again; a stopped lookup next; then missing details. Nothing that applies is dropped:
+ * check files again; a stopped lookup or matches to review next; then missing details. Nothing that applies is dropped:
  * whatever is not the lead goes in the More menu.
  */
 export function folderActions(
   folder: LibraryOverviewFolder,
   scan: Pick<FolderScan, 'scanState'> | undefined,
 ): FolderActions {
-  const review = stoppedLookupId(folder) !== undefined;
+  const review = reviewLookupId(folder) !== undefined;
   const missing = missingCount(folder) > 0;
   const primary: FolderAction =
     scan?.scanState === 'failed' ? 'scan' : review ? 'review' : missing ? 'match' : 'scan';

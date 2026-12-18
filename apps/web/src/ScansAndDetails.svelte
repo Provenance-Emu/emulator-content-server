@@ -15,6 +15,8 @@
     runningLookup,
     stoppedLookupId,
     unavailableText,
+    reviewLookupId,
+    checkedDate,
   } from './lib/library-overview';
   import { explain } from './lib/problems';
   import DiscConversion from './DiscConversion.svelte';
@@ -122,9 +124,11 @@
       busy = '';
     }
   }
-  function moreAction(action: FolderAction, rootId: string, stoppedJob: string | undefined): MenuAction {
+  function moreAction(action: FolderAction, rootId: string, reviewJob: string | undefined, stopped: boolean): MenuAction {
     if (action === 'review')
-      return { label: 'Review stopped lookup', detail: 'See what happened and resume the remaining work.', onselect: () => { if (stoppedJob) showJob(stoppedJob); } };
+      return stopped
+        ? { label: 'Review stopped lookup', detail: 'See what happened and resume the remaining work.', onselect: () => { if (reviewJob) showJob(reviewJob); } }
+        : { label: 'Review matches', detail: 'Confirm or reject the matches the lookup was unsure of.', onselect: () => { if (reviewJob) showJob(reviewJob); } };
     if (action === 'scan')
       return { label: 'Check files', detail: 'Find added, changed and removed games.', disabled: !!busy, onselect: () => void run('scan', rootId) };
     return { label: 'Look up details', detail: 'Fetch missing details and covers.', disabled: !!busy, onselect: () => void run('match', rootId) };
@@ -190,8 +194,9 @@
               {@const status = folderStatus(overview.automaticMatching, folder, summary)}
               {@const running = runningLookup(overview.folders, folder.rootId)}
               {@const actions = folderActions(folder, summary)}
-              {@const stoppedJob = stoppedLookupId(folder)}
-              {@const activityJob = typeof folder.automatic.jobId === 'string' && folder.automatic.jobId !== stoppedJob ? folder.automatic.jobId : undefined}
+              {@const stopped = stoppedLookupId(folder) !== undefined}
+              {@const reviewJob = reviewLookupId(folder)}
+              {@const activityJob = typeof folder.automatic.jobId === 'string' && folder.automatic.jobId !== reviewJob ? folder.automatic.jobId : undefined}
               <tr>
                 <td class="scan-folder" title={folder.label}>
                   <strong>{names[index] ?? folder.label}</strong>
@@ -202,7 +207,7 @@
                   <small class="dim">
                     {#if summary?.online === false}Folder offline.
                     {:else if summary?.scanState === 'failed'}File check stopped. Check files to retry.
-                    {:else if summary?.lastScanAt && summary.scanState !== 'pending'}Files checked {new Date(summary.lastScanAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}. {/if}{automaticText(overview.automaticMatching, folder, running && folderName(running.label))}
+                    {:else if summary?.lastScanAt && summary.scanState !== 'pending'}Files checked {checkedDate(summary.lastScanAt)}. {/if}{automaticText(overview.automaticMatching, folder, running && folderName(running.label))}
                   </small>
                   {#if folder.unavailable}
                     <small class="dim">{unavailableText(folder.unavailable, summary?.online)}</small>
@@ -221,8 +226,8 @@
                 {/each}
                 <td>
                   <div class="row-actions">
-                    {#if actions.primary === 'review' && stoppedJob}
-                      <button type="button" class="small primary" aria-label={`Review stopped lookup in ${folder.label}`} onclick={() => showJob(stoppedJob)}>Review</button>
+                    {#if actions.primary === 'review' && reviewJob}
+                      <button type="button" class="small primary" aria-label={stopped ? `Review stopped lookup in ${folder.label}` : `Review lookup matches in ${folder.label}`} onclick={() => showJob(reviewJob)}>Review</button>
                     {:else if actions.primary === 'match'}
                       <button type="button" class="small" disabled={!!busy} aria-label={`Look up details and covers in ${folder.label}`} onclick={() => void run('match', folder.rootId)}>Look up details</button>
                     {:else}
@@ -231,7 +236,7 @@
                     <ActionMenu
                       label={`More actions for ${folder.label}`}
                       actions={[
-                        ...actions.more.map((action) => moreAction(action, folder.rootId, stoppedJob)),
+                        ...actions.more.map((action) => moreAction(action, folder.rootId, reviewJob, stopped)),
                         ...(activityJob
                           ? [{ label: 'View lookup activity', onselect: () => showJob(activityJob) }]
                           : []),
