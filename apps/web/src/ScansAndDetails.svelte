@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { ContentRoot, ContentRootSummary, Library, LibraryOverview, LibraryScope } from '@ecs/client';
   import { ContentError } from '@ecs/client';
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import type { ServerContext } from './lib/application';
   import { automaticText, coverage, folderName, folderStatus, missingCount, overviewTotals } from './lib/library-overview';
   import { explain } from './lib/problems';
@@ -12,6 +12,7 @@
   import LibraryJobs from './LibraryJobs.svelte';
   import ActionMenu from './components/ActionMenu.svelte';
   import Modal from './components/Modal.svelte';
+  import { reviewRequest } from './lib/status-bar';
 
   let {
     context,
@@ -31,7 +32,12 @@
   let actionFailure = $state<string | null>(null);
   let busy = $state('');
   let started = $state(0);
-  let selectedJob = $state<string>();
+  // The status bar's "to review" opens straight onto that run.
+  let selectedJob = $state<string | undefined>($reviewRequest ?? undefined);
+  $effect(() => {
+    const requested = $reviewRequest;
+    if (requested && requested !== untrack(() => selectedJob)) untrack(() => showJob(requested));
+  });
   let activityHeading = $state<HTMLHeadingElement>();
   let folderPolicy = $state<{
     kind: 'watch' | 'organization' | 'disc';

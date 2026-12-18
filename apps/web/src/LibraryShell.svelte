@@ -22,6 +22,7 @@
   import Modal from './components/Modal.svelte';
   import PairingInvitation from './PairingInvitation.svelte';
   import UndoToast from './components/UndoToast.svelte';
+  import StatusBar from './components/StatusBar.svelte';
   import { undoToast } from './lib/trash';
   let {
     context,
@@ -231,6 +232,12 @@
       </Modal>{/if}
     <main id="main-content" tabindex="-1" class="application-content">
       {#if $application.owner && $application.hasSession}<ServerUpdatePrompt {updates} />{/if}
+      {#if $application.owner}{#key `${context.key}:${$application.authEpoch}`}<StatusBar
+          {context}
+          libraries={$application.libraries}
+          onrejected={(status) => rejectOwnerSummary(status, $application.authEpoch)}
+          onopenscans={() => openSettings({ section: 'scans' })}
+        />{/key}{/if}
       {#if $application.localWarning}<p role="status" class="problem">{$application.localWarning}</p>{/if}
       {#if $application.failure}<p class="problem connection-message" role="status">
           {$application.failure}
