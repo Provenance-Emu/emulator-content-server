@@ -29,12 +29,22 @@
     loaded = true;
   }
 
-  onMount(() => {
-    void read().catch(error => {
+  /** Reads the folder's settings; the switches stay off until a read works. */
+  async function load() {
+    loading = true;
+    failure = '';
+    message = '';
+    try {
+      await read();
+    } catch (error) {
       if (mounted) failure = explain(error);
-    }).finally(() => {
+    } finally {
       if (mounted) loading = false;
-    });
+    }
+  }
+
+  onMount(() => {
+    void load();
     return () => { mounted = false; };
   });
 
@@ -58,7 +68,7 @@
         enabled = previous.enabled;
         keepOriginals = previous.keepOriginals;
         loaded = false;
-        failure = `${failure} Reload the page to change this setting.`;
+        failure = `${failure} The current setting couldn't be read.`;
       }
     } finally {
       working = false;
@@ -112,6 +122,9 @@
   </div>
 {/if}
 {#if failure}<p role="alert" class="problem">{failure}</p>{/if}
+{#if !sourceId && !loading && !loaded}
+  <div><button type="button" class="small" disabled={working} onclick={() => void load()}>Try again</button></div>
+{/if}
 {#if message}<p role="status">{message}</p>{/if}
 
 <style>
