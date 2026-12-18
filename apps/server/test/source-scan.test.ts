@@ -4,6 +4,7 @@ import fs, { link, mkdir, rename, symlink, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import test from 'node:test';
+import { scanRoot } from '../src/source-scan.js';
 import { libraryFixture } from './library-fixture.js';
 
 const metadata = {
@@ -358,6 +359,41 @@ test('replacing a root after its initial canonical check cannot index an unregis
   } finally {
     t.mock.restoreAll();
     syncBuiltinESMExports();
+    await f.dispose();
+  }
+});
+
+test('checking a folder whose drive is gone does not list its files', async () => {
+  const f = await libraryFixture();
+  try {
+    const path = join(f.base, 'external');
+    await mkdir(path);
+    const root = f.catalog.createContentRoot({
+      path,
+      label: 'external',
+      libraryId: f.library.id,
+      actorId: f.owner.id,
+    });
+    for (let i = 0; i < 3; i++) await writeFile(join(path, `game-${i}.nes`), 'generated');
+    assert.equal((await scanRoot(f.catalog, root, f.owner.id)).count, 3);
+    await rename(path, join(f.base, 'unplugged'));
+    // This check repeats every minute while the drive is away. Listing every file
+    // each time stalled the server on a large library.
+    const listSources = f.catalog.listSources;
+    let listed = 0;
+    f.catalog.listSources = (...args) => {
+      listed++;
+      return listSources.apply(f.catalog, args);
+    };
+    try {
+      const result = await scanRoot(f.catalog, root, f.owner.id);
+      assert.deepEqual({ online: result.online, count: result.count }, { online: false, count: 3 });
+      assert.equal(listed, 0);
+    } finally {
+      f.catalog.listSources = listSources;
+    }
+    assert.ok(f.catalog.listSources(root.id).every((source) => source.availability === 'offline'));
+  } finally {
     await f.dispose();
   }
 });

@@ -43,16 +43,22 @@ export async function scanRoot(
       const timeout = new AbortController();
       const inspectionSignal = signal ? AbortSignal.any([signal, timeout.signal]) : timeout.signal;
       const inspect = async () => {
-        const inspected = await inspectRoot(registered.path, {
-          pinnedRoot: true,
-          previousGroups: new Map(
-            catalog
-              .listSources(root.id)
-              .filter((file) => file.groupMembers?.length)
-              .map((file) => [file.relativePath, file.groupMembers ?? []]),
-          ),
-          signal: inspectionSignal,
-        });
+        // An unplugged drive is rechecked every minute. Look for it before reading the
+        // folder's file records, which on a large library stalls the whole server.
+        const probe = await probeRoot(registered.path);
+        inspectionSignal.throwIfAborted();
+        const inspected = probe.online
+          ? await inspectRoot(registered.path, {
+              pinnedRoot: true,
+              previousGroups: new Map(
+                catalog
+                  .listSources(root.id)
+                  .filter((file) => file.groupMembers?.length)
+                  .map((file) => [file.relativePath, file.groupMembers ?? []]),
+              ),
+              signal: inspectionSignal,
+            })
+          : { medium: probe.medium, online: false, files: [] };
         inspectionSignal.throwIfAborted();
         if (inspected.online)
           inspected.files = await pruneRenamedEntries(registered.path, inspected.files);

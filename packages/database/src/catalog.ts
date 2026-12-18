@@ -1302,7 +1302,7 @@ export class CatalogDatabase {
     if (!root) throw new DomainError('not-found', 404, 'Content root not found');
     if (!input.online) {
       this.markRootOffline(input.rootId);
-      return this.listSources(input.rootId).length;
+      return this.liveSourceCount(input.rootId);
     }
     const scannedAt = nowIso();
     this.transaction(() => {
@@ -2104,7 +2104,14 @@ export class CatalogDatabase {
   markRootOffline(rootId: string): void {
     const root = this.getContentRoot(rootId);
     if (!root) throw new DomainError('not-found', 404, 'Content root not found');
-    const rows = this.sourceRows(rootId).filter((row) => row.availability !== 'offline');
+    // Only the files still reachable, through their own index: an unplugged drive is
+    // rechecked often, and reading every record of a large folder stalls the server.
+    const rows = this.db
+      .prepare(
+        `SELECT id, kind FROM source_files
+         WHERE root_id = ? AND missing_at IS NULL AND availability != 'offline'`,
+      )
+      .all(rootId) as Pick<SourceRow, 'id' | 'kind'>[];
     if (rows.length === 0) return;
     const scannedAt = nowIso();
     this.transaction(() => {
@@ -2163,6 +2170,15 @@ export class CatalogDatabase {
         null,
       );
     });
+  }
+
+  private liveSourceCount(rootId: string): number {
+    return (
+      this.one<{ n: number }>(
+        'SELECT count(*) AS n FROM source_files WHERE root_id = ? AND missing_at IS NULL',
+        rootId,
+      )?.n ?? 0
+    );
   }
 
   private sourceRows(rootId: string, limit?: number, includeMissing = false): SourceRow[] {

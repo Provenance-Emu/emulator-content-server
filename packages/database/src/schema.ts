@@ -566,6 +566,13 @@ export const MIGRATIONS: readonly Migration[] = [
       PRIMARY KEY (user_id, entity_type, entity_id)
     );`,
   },
+  {
+    // A folder on an unplugged drive is rechecked every minute. Counting its files and
+    // finding the ones still to mark offline must not read every file record.
+    version: 31,
+    sql: `CREATE INDEX source_files_root_live ON source_files(root_id, availability)
+      WHERE missing_at IS NULL;`,
+  },
 ];
 
 export const SCHEMA_VERSION = Math.max(...MIGRATIONS.map((entry) => entry.version));

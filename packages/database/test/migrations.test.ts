@@ -404,3 +404,78 @@ test('versions 27 and 28 add play history and save imports to a catalog that has
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('version 31 indexes live files of a catalog that already has them, and opens twice', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'ecs-migrate-'));
+  const filename = join(dir, 'library.sqlite');
+  try {
+    const seed = new CatalogDatabase(filename);
+    const owner = seed.createUser({
+      username: 'owner',
+      passwordHash: 'generated',
+      actorId: 'fixture',
+    });
+    const library = seed.createLibrary(owner.id, 'Drive');
+    const root = seed.createContentRoot({
+      path: join(dir, 'games'),
+      label: 'games',
+      libraryId: library.id,
+      actorId: owner.id,
+    });
+    seed.applyInspection({
+      rootId: root.id,
+      actorId: owner.id,
+      online: true,
+      files: ['a.nes', 'b.nes'].map((name) => ({
+        relativePath: name,
+        displayName: name,
+        size: 1,
+        blocks: 1,
+        kind: 'rom',
+        systemId: 'com.provenance.nes',
+        availability: 'local' as const,
+      })),
+    });
+    seed.close();
+    // Version 31 only adds an index, so removing it and its ledger entry is exactly a
+    // version-30 catalog that has files in it.
+    const earlier = new DatabaseSync(filename);
+    earlier.exec(
+      'DROP INDEX source_files_root_live; DELETE FROM schema_migrations WHERE version = 31',
+    );
+    earlier.close();
+
+    for (const round of [1, 2]) {
+      const catalog = new CatalogDatabase(filename);
+      try {
+        assert.equal(catalog.integrity(), 'ok');
+        assert.deepEqual(
+          catalog.listSources(root.id).map((source) => source.relativePath),
+          ['a.nes', 'b.nes'],
+          `round ${round}`,
+        );
+        assert.equal(
+          catalog.applyInspection({ rootId: root.id, actorId: owner.id, online: false, files: [] }),
+          2,
+        );
+      } finally {
+        catalog.close();
+      }
+    }
+    const inspect = new DatabaseSync(filename);
+    try {
+      const index = inspect
+        .prepare(
+          `SELECT COUNT(*) AS n FROM sqlite_master WHERE type='index' AND name='source_files_root_live'`,
+        )
+        .get();
+      assert.equal((index as { n: number }).n, 1);
+      const ledger = inspect.prepare('SELECT MAX(version) AS v FROM schema_migrations').get();
+      assert.equal((ledger as { v: number }).v, SCHEMA_VERSION);
+    } finally {
+      inspect.close();
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
