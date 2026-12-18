@@ -86,7 +86,7 @@
     if(!reviewing||reviewBusy)return;
     if(fromFast){
       reviewBusy=true;
-      try{if(done)await controller.reviewed(reviewing.sourceId);reviewing=null;}finally{reviewBusy=false;}
+      try{if(done){await controller.reviewed(reviewing.sourceId);if($controller.failure)return;}reviewing=null;}finally{reviewBusy=false;}
       return;
     }
     reviewBusy=true;

@@ -395,3 +395,30 @@ test('an undo that fails partway can be tried again and finishes the rest', asyn
   assert.equal(get(review).last, null);
   review.dispose();
 });
+
+test('an accept made while a skip is still sending reviewed marks is refused, so the undo stays right', async () => {
+  const { client, calls } = fakeClient();
+  const review = createFastReview(client as never, 'job', () => ({}));
+  review.preload([item]);
+  await settle();
+  await settle();
+  await review.accept({ id: 's1', name: 'Pitfall!', items: [item] });
+  const mark = client.reviewLibraryJobItem;
+  let release = () => {};
+  client.reviewLibraryJobItem = async (job, sourceId) => {
+    await new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return mark(job, sourceId);
+  };
+  const skipping = review.skip({ id: 'other', name: 'Other', items: [] });
+  await settle();
+  assert.equal(get(review).busy, 'other');
+  await review.accept({ id: 's1', name: 'Pitfall!', items: [item] });
+  release();
+  await skipping;
+  assert.deepEqual(calls, ['save m1', 'save a1', 'reviewed s1']);
+  assert.deepEqual(get(review).last, { kind: 'skip', rowIds: ['other'], saved: [] });
+  assert.equal(get(review).busy, null);
+  review.dispose();
+});
