@@ -269,6 +269,11 @@ test('a queued lookup says how many games it covers and what it waits for', () =
     automaticText(true, queued, 'ROMs'),
     'Lookup queued for 54 games. Starts after ROMs finishes.',
   );
+  // A folder waiting for its next lookup still holds the last one's total, which isn't news.
+  const waiting = folder({
+    automatic: { state: 'waiting', jobState: 'completed', processed: 54, total: 54 },
+  });
+  assert.equal(automaticText(true, waiting), 'Lookup queued.');
 });
 
 test('unavailable games point to the fix for an offline drive or undownloaded files', () => {

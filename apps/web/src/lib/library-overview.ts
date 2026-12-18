@@ -40,7 +40,11 @@ export function automaticText(
   if (jobState === 'interrupted' || jobState === 'failed')
     return 'Lookup stopped. Open activity to see what happened.';
   if (jobState === 'queued' || state === 'waiting') {
-    const games = total ? ` for ${total.toLocaleString()} ${total === 1 ? 'game' : 'games'}` : '';
+    // A waiting folder still holds its previous lookup's total, so only a queued job's is shown.
+    const games =
+      jobState === 'queued' && total
+        ? ` for ${total.toLocaleString()} ${total === 1 ? 'game' : 'games'}`
+        : '';
     return runningIn
       ? `Lookup queued${games}. Starts after ${runningIn} finishes.`
       : `Lookup queued${games}.`;

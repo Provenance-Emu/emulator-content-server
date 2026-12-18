@@ -14,17 +14,23 @@
   let enabled = $state(false);
   let keepOriginals = $state(false);
   let loading = $state(true);
+  /** The folder's settings were read, so the switches show what the server has. */
+  let loaded = $state(false);
   let working = $state(false);
   let failure = $state('');
   let message = $state('');
 
+  let mounted = true;
+  async function read() {
+    const policy = await client.folderDiscConversion(rootId);
+    if (!mounted) return;
+    enabled = policy.enabled;
+    keepOriginals = policy.keepOriginals;
+    loaded = true;
+  }
+
   onMount(() => {
-    let mounted = true;
-    void client.folderDiscConversion(rootId).then(policy => {
-      if (!mounted) return;
-      enabled = policy.enabled;
-      keepOriginals = policy.keepOriginals;
-    }).catch(error => {
+    void read().catch(error => {
       if (mounted) failure = explain(error);
     }).finally(() => {
       if (mounted) loading = false;
@@ -44,9 +50,16 @@
       await client.setFolderDiscConversion(rootId, next);
       message = next.enabled ? 'Discs will be compressed after the next folder check.' : 'Disc compression is off for this folder.';
     } catch (error) {
-      enabled = previous.enabled;
-      keepOriginals = previous.keepOriginals;
       failure = explain(error);
+      // The save may have reached the server even though the answer didn't, so show what it has.
+      try {
+        await read();
+      } catch {
+        enabled = previous.enabled;
+        keepOriginals = previous.keepOriginals;
+        loaded = false;
+        failure = `${failure} Reload the page to change this setting.`;
+      }
     } finally {
       working = false;
     }
@@ -84,14 +97,14 @@
   <div class="disc-conversion">
     <Switch
       checked={enabled}
-      disabled={loading || working}
+      disabled={loading || working || !loaded}
       label="Compress discs after each folder check"
       detail="Only discs that convert and verify cleanly are changed."
       onchange={(value) => void save({ enabled: value, keepOriginals })}
     />
     <Switch
       checked={keepOriginals}
-      disabled={loading || working}
+      disabled={loading || working || !loaded}
       label="Keep the original disc files"
       detail={keepOriginals ? 'Originals move to a hidden .ecs-chd folder next to the new CHD.' : 'The verified CHD replaces the original files.'}
       onchange={(value) => void save({ enabled, keepOriginals: value })}
