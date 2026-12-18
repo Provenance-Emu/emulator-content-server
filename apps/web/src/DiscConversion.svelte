@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import type { ContentClient } from '@ecs/client';
   import { explain } from './lib/problems';
+  import { inOrder, settled } from './lib/folder-saves';
   import Switch from './components/Switch.svelte';
 
   let { client, rootId, sourceId, onconverted = () => {} }: {
@@ -21,7 +22,10 @@
   let message = $state('');
 
   let mounted = true;
+  const saves = $derived(`disc:${rootId}`);
   async function read() {
+    // A save from an earlier dialog for this folder may still be on its way; read what it left.
+    await settled(saves);
     const policy = await client.folderDiscConversion(rootId);
     if (!mounted) return;
     enabled = policy.enabled;
@@ -57,7 +61,7 @@
     failure = '';
     message = '';
     try {
-      await client.setFolderDiscConversion(rootId, next);
+      await inOrder(saves, () => client.setFolderDiscConversion(rootId, next));
       message = next.enabled ? 'Discs will be compressed after the next folder check.' : 'Disc compression is off for this folder.';
     } catch (error) {
       failure = explain(error);
@@ -85,7 +89,8 @@
         message = `Converted to ${converted.name}.`;
         onconverted();
       } else {
-        await client.setFolderDiscConversion(rootId, { enabled, keepOriginals });
+        const next = { enabled, keepOriginals };
+        await inOrder(saves, () => client.setFolderDiscConversion(rootId, next));
         message = enabled ? 'Conversion will run after the next folder scan.' : 'Automatic conversion is off.';
       }
     } catch (error) {
