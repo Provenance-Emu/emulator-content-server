@@ -59,8 +59,11 @@
     else if (event.key === 'Home') move(0);
     else if (event.key === 'End') move(list.length - 1);
     else if (event.key === 'Escape') hide();
-    else if (event.key === 'Tab') hide(false);
-    else return;
+    else if (event.key === 'Tab') {
+      // Let Tab move focus on as usual; only close the menu.
+      hide(false);
+      return;
+    } else return;
     event.preventDefault();
   }
   $effect(() => {
