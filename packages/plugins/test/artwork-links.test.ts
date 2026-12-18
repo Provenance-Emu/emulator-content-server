@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { artworkLinkTarget } from '../src/artwork-links.js';
 import { createLibretroProvider } from '../src/libretro-matching.js';
@@ -79,4 +80,70 @@ test('short symlinked names still become artwork candidates', async () => {
   const art = result.candidates.find((c) => c.kind === 'artwork');
   assert.ok(art?.url?.endsWith('Game%20(USA).png'));
   assert.equal(art?.metadata.artworkBlobSha1, undefined);
+});
+
+test('a short link and the cover it points to count as one checksum-verified cover', async () => {
+  const gitLink = (path: string, target: string) => ({
+    path,
+    type: 'blob',
+    mode: '120000',
+    size: Buffer.byteLength(target),
+    sha: createHash('sha1')
+      .update(`blob ${Buffer.byteLength(target)}\0${target}`)
+      .digest('hex'),
+  });
+  const cover = {
+    path: 'Named_Boxarts/Orbit Rally (World).png',
+    type: 'blob',
+    mode: '100644',
+    size: 1000,
+    sha: 'b'.repeat(40),
+  };
+  const search = (tree: object[]) =>
+    createLibretroProvider(
+      async (url) =>
+        new Response(
+          String(url).includes('/git/trees/')
+            ? JSON.stringify({ sha: 'a'.repeat(40), truncated: false, tree })
+            : [
+                'game ( name "Orbit Rally (World)" rom ( name "a.rom" size 4 crc 12345678 ) )',
+                'game ( name "Orbit Rally" rom ( name "b.rom" size 4 crc 12345678 ) )',
+              ].join('\n'),
+        ),
+    ).search({
+      name: 'renamed.rom',
+      systemId: 'com.provenance.nes',
+      companions: [],
+      online: true,
+      size: 4,
+      crc32: '12345678',
+    });
+  for (const tree of [
+    [cover, gitLink('Named_Boxarts/Orbit Rally.png', 'Orbit Rally (World).png')],
+    // Two hops, the last one through a sibling folder's relative path.
+    [
+      { ...cover, path: 'Named_Titles/Orbit Rally (World).png' },
+      gitLink('Named_Boxarts/Orbit Rally (World).png', '../Named_Titles/Orbit Rally (World).png'),
+      gitLink('Named_Boxarts/Orbit Rally.png', 'Orbit Rally (World).png'),
+    ],
+  ]) {
+    const covers = (await search(tree)).filter((c) => c.metadata.artworkType === 'boxarts');
+    assert.equal(covers.length, 2);
+    const verified = covers.filter((c) => c.confidence === 'checksum');
+    assert.equal(verified.length, 1, JSON.stringify(tree));
+  }
+  // The plain file wins over the link that points at it.
+  const [direct] = (
+    await search([cover, gitLink('Named_Boxarts/Orbit Rally.png', 'Orbit Rally (World).png')])
+  ).filter((c) => c.kind === 'artwork' && c.confidence === 'checksum');
+  assert.ok(direct?.url?.endsWith('Orbit%20Rally%20(World).png'));
+  assert.equal(direct?.metadata.artworkBlobSha1, 'b'.repeat(40));
+  // A link to an image that is not this cover stays a separate, ambiguous cover.
+  for (const target of ['Orbit Rally (Europe).png', '../Named_Snaps/Orbit Rally (World).png'])
+    assert.ok(
+      (await search([cover, gitLink('Named_Boxarts/Orbit Rally.png', target)]))
+        .filter((c) => c.kind === 'artwork')
+        .every((c) => c.confidence === 'name'),
+      target,
+    );
 });

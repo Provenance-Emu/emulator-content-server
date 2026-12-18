@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { parseFlycastCatalog } from './arcade-catalog.js';
 import {
   JAGUAR_CD_ARTWORK,
@@ -160,6 +161,59 @@ interface Artwork {
   role: ReturnType<typeof classifyArtwork>['role'];
   blobSha?: string;
   bytes?: number;
+  /** Same value for rows that serve the same image: a git link shares its target's identity. */
+  identity: string;
+  link?: true;
+}
+interface TreeBlob {
+  path: string;
+  size: number;
+  sha?: string;
+  link: boolean;
+}
+const gitBlobSha = (text: string) =>
+  createHash('sha1')
+    .update(`blob ${Buffer.byteLength(text)}\0${text}`)
+    .digest('hex');
+/**
+ * Give each git symlink the identity of the image it ends at, so a short alternate name and the
+ * file it points to count as one cover. The tree lists only a link's blob SHA, which is the git
+ * hash of the target text, so match it against the names of files beside the link or in a
+ * sibling folder. Links whose target is not in the tree keep a path identity of their own.
+ */
+function artworkIdentities(blobs: TreeBlob[]): Map<string, string> {
+  const own = (blob: TreeBlob) =>
+    !blob.link && blob.sha ? `blob:${blob.sha}:${blob.size}` : `path:${blob.path}`;
+  const links = blobs.filter((blob) => blob.link && blob.sha);
+  const identities = new Map(blobs.map((blob) => [blob.path, own(blob)]));
+  if (!links.length) return identities;
+  const sizes = new Set(links.map((blob) => blob.size));
+  const parent = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')));
+  const name = (path: string) => path.slice(path.lastIndexOf('/') + 1);
+  const targets = new Map<string, TreeBlob>();
+  for (const blob of blobs) {
+    const folder = parent(blob.path);
+    for (const [base, text] of [
+      [folder, name(blob.path)],
+      [parent(folder), `../${name(folder)}/${name(blob.path)}`],
+    ] as const)
+      if (folder && sizes.has(Buffer.byteLength(text)))
+        targets.set(`${base}\0${gitBlobSha(text)}`, blob);
+  }
+  const byPath = new Map(blobs.map((blob) => [blob.path, blob]));
+  for (const link of links) {
+    let current: TreeBlob | undefined = link;
+    // The download follows at most three hops; resolve no further here.
+    for (let hop = 0; hop < 3 && current?.link; hop++) {
+      const folder = parent(current.path);
+      const next: TreeBlob | undefined =
+        targets.get(`${folder}\0${current.sha}`) ??
+        targets.get(`${parent(folder)}\0${current.sha}`);
+      current = next && next.path !== current.path ? byPath.get(next.path) : undefined;
+    }
+    if (current && !current.link) identities.set(link.path, own(current));
+  }
+  return identities;
 }
 function artworkIndex(text: string, mirror = false): Artwork[] {
   const data = JSON.parse(text) as { sha?: unknown; truncated?: unknown; tree?: unknown };
@@ -173,6 +227,24 @@ function artworkIndex(text: string, mirror = false): Artwork[] {
   )
     throw new Error('Incomplete artwork catalog');
   const sha = data.sha;
+  const identities = artworkIdentities(
+    data.tree.flatMap((entry: unknown): TreeBlob[] => {
+      if (!entry || typeof entry !== 'object') return [];
+      const row = entry as { path?: unknown; type?: unknown; size?: unknown; sha?: unknown };
+      return row.type === 'blob' && typeof row.path === 'string' && typeof row.size === 'number'
+        ? [
+            {
+              path: row.path,
+              size: row.size,
+              link: (entry as { mode?: unknown }).mode === '120000',
+              ...(typeof row.sha === 'string' && /^[a-f0-9]{40}$/.test(row.sha)
+                ? { sha: row.sha }
+                : {}),
+            },
+          ]
+        : [];
+    }),
+  );
   return data.tree
     .flatMap((entry: unknown) => {
       if (!entry || typeof entry !== 'object') return [];
@@ -220,6 +292,8 @@ function artworkIndex(text: string, mirror = false): Artwork[] {
               ...(!link && typeof row.sha === 'string' && /^[a-f0-9]{40}$/.test(row.sha)
                 ? { blobSha: row.sha }
                 : {}),
+              identity: identities.get(row.path) ?? `path:${row.path}`,
+              ...(link ? { link: true as const } : {}),
             },
           ]
         : [];
@@ -676,16 +750,16 @@ export function createLibretroProvider(
           !row.image.review &&
           verified.has(`${systemId}\0${canonical(row.image.title)}`),
       );
-      const uniqueCovers = <T extends { image: Artwork }>(covers: T[]): T[] => [
-        ...new Map(
-          covers.map((row) => [
-            row.image.blobSha
-              ? `blob:${row.image.blobSha}:${row.image.bytes}`
-              : `path:${row.image.path}`,
-            row,
-          ]),
-        ).values(),
-      ];
+      // A link and the file it points to are one cover. As before, a later row of the same image
+      // replaces an earlier one, except that a link never replaces the file itself.
+      const uniqueCovers = <T extends { image: Artwork }>(covers: T[]): T[] => {
+        const unique = new Map<string, T>();
+        for (const row of covers) {
+          const kept = unique.get(row.image.identity);
+          if (!kept || kept.image.link || !row.image.link) unique.set(row.image.identity, row);
+        }
+        return [...unique.values()];
+      };
       const distinctBoxarts = uniqueCovers(boxarts);
       const onlyCover = distinctBoxarts.length === 1 ? distinctBoxarts[0] : undefined;
       const identity = onlyCover
