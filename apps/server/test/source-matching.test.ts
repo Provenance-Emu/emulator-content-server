@@ -339,3 +339,15 @@ test('saved cheats are disabled snapshots with inherited read restrictions and s
     await f.dispose();
   }
 });
+
+test('rejected artwork says why in plain words', async () => {
+  const { describeRejectedArtwork } = await import('../src/source-matching.js');
+  assert.match(
+    describeRejectedArtwork(Buffer.from('Enduro (USA).png')),
+    /16 bytes of text instead of an image/,
+  );
+  assert.match(describeRejectedArtwork(Buffer.from('GIF89a....')), /GIF/);
+  assert.match(describeRejectedArtwork(Buffer.from('<svg xmlns="x"/>')), /SVG/);
+  assert.match(describeRejectedArtwork(Buffer.from('<!doctype html>')), /web page/);
+  assert.match(describeRejectedArtwork(Buffer.alloc(0)), /empty/);
+});

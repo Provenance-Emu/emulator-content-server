@@ -159,7 +159,7 @@ interface Artwork {
   sha: string;
   role: ReturnType<typeof classifyArtwork>['role'];
   blobSha?: string;
-  bytes: number;
+  bytes?: number;
 }
 function artworkIndex(text: string, mirror = false): Artwork[] {
   const data = JSON.parse(text) as { sha?: unknown; truncated?: unknown; tree?: unknown };
@@ -176,13 +176,22 @@ function artworkIndex(text: string, mirror = false): Artwork[] {
   return data.tree
     .flatMap((entry: unknown) => {
       if (!entry || typeof entry !== 'object') return [];
-      const row = entry as { path?: unknown; type?: unknown; size?: unknown; sha?: unknown };
+      const row = entry as {
+        path?: unknown;
+        type?: unknown;
+        size?: unknown;
+        sha?: unknown;
+        mode?: unknown;
+      };
+      // Alternate names are git symlinks: tiny blobs whose content is the target file name.
+      // The download step follows them, so keep them whatever their size.
+      const link = row.mode === '120000';
       if (
         row.type !== 'blob' ||
         typeof row.path !== 'string' ||
         typeof row.size !== 'number' ||
-        row.size < 32 ||
-        row.size > 2 * 1024 * 1024
+        row.size < (link ? 1 : 32) ||
+        row.size > (link ? 512 : 2 * 1024 * 1024)
       )
         return [];
       if (mirror && !row.path.startsWith(JAGUAR_CD_ARTWORK.prefix)) return [];
@@ -206,8 +215,9 @@ function artworkIndex(text: string, mirror = false): Artwork[] {
                       : {}),
                   }
                 : {}),
-              bytes: row.size,
-              ...(typeof row.sha === 'string' && /^[a-f0-9]{40}$/.test(row.sha)
+              // A link's own size and blob describe the link text, not the image.
+              ...(link ? {} : { bytes: row.size }),
+              ...(!link && typeof row.sha === 'string' && /^[a-f0-9]{40}$/.test(row.sha)
                 ? { blobSha: row.sha }
                 : {}),
             },
