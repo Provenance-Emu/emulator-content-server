@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ContentRootSummary, LibraryJob } from '@ecs/client';
+import { ContentError } from '@ecs/client';
 import { get } from 'svelte/store';
 import { createStatusBar, STALL_MS, summarize, volumeName } from '../src/lib/status-bar.js';
 
@@ -80,20 +81,20 @@ test('a paused run is stopped; a quiet run is still running', () => {
       job({ id: 'paused', state: 'interrupted' }),
       job({ id: 'quiet', kind: 'scan', state: 'running', updatedAt: ago(STALL_MS + 1) }),
       job({
-        id: 'replaced',
+        id: 'folder',
         scope: { rootId: 'r9' },
         state: 'interrupted',
         createdAt: ago(9_000_000),
       }),
-      job({ id: 'rerun', scope: { rootId: 'r9' }, createdAt: ago(1_000) }),
+      job({ id: 'one-game', scope: { rootId: 'r9' }, createdAt: ago(1_000) }),
     ],
     [],
     NOW,
   );
   assert.deepEqual(
     summary.stalled.map((j) => j.id),
-    ['paused'],
-    "a long scan that hasn't reported progress is never offered for restart",
+    ['paused', 'folder'],
+    "a long scan that hasn't reported progress is never offered for restart, and a newer one-game lookup doesn't hide a paused folder run",
   );
   assert.deepEqual(
     summary.running.map((j) => j.id),
@@ -142,6 +143,59 @@ test('drives with the same name stay apart', () => {
       ['roms', true],
     ],
   );
+});
+
+test('a network share at an unusual path is its own drive', () => {
+  const share = { ...root('a', '/srv/games', false), medium: 'network' };
+  const summary = summarize([], [share, root('b', '/home/joe/ROMs', true)], NOW);
+  assert.deepEqual(
+    summary.volumes.map((v) => [v.name, v.online]),
+    [
+      ['games', false],
+      ['This computer', true],
+    ],
+  );
+});
+
+test('drives with the same name and owner still get their own row', () => {
+  const summary = summarize(
+    [],
+    [root('a', '/media/alice/Games/snes', true), root('b', '/run/media/alice/Games/gba', false)],
+    NOW,
+  );
+  const names = summary.volumes.map((v) => v.name);
+  assert.equal(new Set(names).size, 2);
+  assert.deepEqual(names, ['Games (/run/media/alice/Games)', 'Games (/media/alice/Games)']);
+});
+
+test('a restart refused because the session ended leaves the owner view', async () => {
+  const jobs = [job({ id: 'p', state: 'interrupted' })];
+  const rejected: number[] = [];
+  let loads = 0;
+  const bar = createStatusBar(
+    {
+      async libraryJobs() {
+        loads++;
+        return { jobs, nextCursor: null };
+      },
+      async rootSummaries() {
+        return { items: [] };
+      },
+      async resumeLibraryJob() {
+        throw new ContentError(401, null);
+      },
+    } as never,
+    {
+      storage: { getItem: () => 'off', setItem: () => undefined },
+      rejected: (status) => void rejected.push(status),
+    },
+  );
+  await bar.refresh();
+  await bar.resume(jobs[0] as LibraryJob);
+  assert.deepEqual(rejected, [401]);
+  assert.equal(get(bar).restartFailure, null);
+  assert.equal(loads, 1, 'no further status checks after the session ended');
+  bar.stop();
 });
 
 test('runs older than the first page still count', async () => {
