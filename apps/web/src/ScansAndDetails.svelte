@@ -214,6 +214,7 @@
                     <div class="meter" title={`${count(Number(part))} of ${count(folder.games)} have ${String(name).toLowerCase()}`}>
                       <span>{percent}%</span>
                       <span class="meter-track" aria-hidden="true"><span class="meter-fill" style:width={`${percent}%`}></span></span>
+                      <small class="dim">{count(Number(part))} of {count(folder.games)}</small>
                     </div>
                   </td>
                 {/each}
