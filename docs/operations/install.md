@@ -55,6 +55,8 @@ Put an HTTPS reverse proxy with a certificate in front of that private backend.
 access. `--tls-terminated` records the operator's assertion; ECS still speaks HTTP
 and does not mint a certificate. Forwarded address headers do not grant trust.
 
+See [Secure address](secure-address.md) for HTTPS on the home network, so browsers can install the interface as an app.
+
 ## mDNS
 
 `--advertise` publishes `_pvcontent._tcp`. The TXT record contains `id`, `v`, `tls`, `pair`, and `name`.

@@ -102,6 +102,8 @@
     "GET /play/plugins/:id/assets/:name",
     "GET /play/plugins/:id/core.wasm",
     "GET /play/plugins/:id/loader.js",
+    "GET /setup/secure-access.cer",
+    "GET /setup/secure-access.mobileconfig",
     "HEAD /api/v1/files/:assetId/content",
     "HEAD /api/v1/files/:assetId/entries/:entryId/content",
     "HEAD /api/v1/sources/:sourceId/content",
@@ -294,6 +296,7 @@
         "limits",
         "minClientVersion",
         "protocol",
+        "secureAccess",
         "trash"
       ],
       "required": [
@@ -302,6 +305,21 @@
         "limits",
         "minClientVersion",
         "protocol"
+      ]
+    },
+    "SecureAccess": {
+      "properties": [
+        "certificatePath",
+        "fingerprint",
+        "names",
+        "port",
+        "profilePath"
+      ],
+      "required": [
+        "certificatePath",
+        "fingerprint",
+        "port",
+        "profilePath"
       ]
     },
     "TrashPolicy": {

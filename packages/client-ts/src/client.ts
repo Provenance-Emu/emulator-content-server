@@ -821,7 +821,9 @@ export class ContentClient {
       const url = new URL(session.url);
       if (
         !/^[a-f0-9]{48}$/.test(session.id) ||
-        url.protocol !== 'http:' ||
+        // The companion uses this client's own scheme: https beside the secure address.
+        url.protocol !== this.url('/').protocol ||
+        (url.protocol !== 'http:' && url.protocol !== 'https:') ||
         url.hostname !== '127.0.0.1' ||
         !url.port ||
         url.username ||

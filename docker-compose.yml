@@ -3,6 +3,8 @@ services:
     build:
       context: .
       dockerfile: deploy/docker/Dockerfile
+    # Loopback only. The HTTPS secure address (8443) is not published: on this bridge network its
+    # certificate names the container, not this computer. See docs/operations/secure-address.md#docker.
     ports:
       - "127.0.0.1:8473:8473"
     environment:

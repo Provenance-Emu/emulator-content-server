@@ -4,7 +4,10 @@
   import InlineNotice from './components/InlineNotice.svelte';
   import { browserFeatures } from './lib/browser-features';
   import { installPrompt } from './lib/install-prompt';
-  import { abilityHelp, browserKind, installAdvice, runsInstalled, type BrowserScope } from './lib/this-browser';
+  import { abilityHelp, browserKind, installAdvice, needsSecureAddress, runsInstalled, secureSetup, type BrowserScope } from './lib/this-browser';
+  import type { Capabilities } from '@ecs/client';
+
+  let { secureAccess }: { secureAccess?: Capabilities['secureAccess'] } = $props();
 
   const scope = globalThis as unknown as BrowserScope;
   const browser = browserKind(scope);
@@ -22,6 +25,7 @@
   const fixable = missing.filter(feature => feature.help && feature.help.kind !== 'elsewhere');
   const groups = ['Emulation', 'Graphics', 'Storage', 'Controllers', 'Sound', 'Screen', 'Layout'] as const;
 
+  const setup = $derived(secureSetup({ browser, secure, access: secureAccess, location: scope.location }));
   const offline = secure && !!(globalThis.navigator as Navigator | undefined)?.serviceWorker?.controller;
   async function install() {
     outcome = '';
@@ -50,6 +54,18 @@
 
 <h1>This browser</h1>
 <p class="dim">Settings for the browser you are using now. They do not change the server or anyone else’s device.</p>
+
+{#if setup}<section aria-labelledby="browser-secure-heading">
+  <h2 id="browser-secure-heading">Secure address</h2>
+  <p class="dim">This server also answers at a secure https address on your network. Trust its certificate once on this device, then open the secure address. You sign in again there.</p>
+  <ol class="browser-steps">
+    <li><a href={setup.profile} download>{setup.profileLabel}</a></li>
+    {#each setup.steps as step}<li>{step}</li>{/each}
+    <li><a href={setup.address}>Open {setup.address}</a></li>
+  </ol>
+  {#if setup.alternatives.length}<p class="dim">If that address does not open on this device, try {#each setup.alternatives as alternative, index (alternative)}{index ? ' or ' : ''}<a href={alternative}>{alternative}</a>{/each}.</p>{/if}
+  <p class="dim">Certificate fingerprint (SHA-256): <code class="browser-fingerprint">{setup.fingerprint}</code></p>
+</section>{/if}
 
 <section aria-labelledby="browser-install-heading">
   <h2 id="browser-install-heading">Install as an app</h2>
@@ -95,12 +111,12 @@
   {:else}
     <p class="dim">Nothing that this browser can switch on is missing.</p>
   {/if}
-  <details class="browser-everything">
+  <details class="browser-everything" open>
     <summary>Everything this browser offers</summary>
     {#each groups as group (group)}
       <h3>{group}</h3>
       <ul class="status-features">{#each features.list().filter(feature => feature.group === group) as feature (feature.id)}
-        <li class:on={feature.available}><Icon name={feature.available ? 'check' : 'close'} /><span>{feature.label}</span><span class="visually-hidden">{feature.available ? 'available' : 'not available'}</span></li>
+        <li class:on={feature.available}><Icon name={feature.available ? 'check' : 'close'} /><span>{feature.label}</span>{#if !feature.available && !secure && needsSecureAddress(feature.id, browser)}<span class="dim"> · needs https</span>{/if}<span class="visually-hidden">{feature.available ? 'available' : 'not available'}</span></li>
       {/each}</ul>
     {/each}
     {#if missing.some(feature => feature.help?.kind === 'elsewhere')}<p class="dim">Some controller abilities exist only in Chrome and Edge on a computer.</p>{/if}

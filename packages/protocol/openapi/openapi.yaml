@@ -54,6 +54,42 @@ paths:
           content:
             application/yaml:
               schema: {"type": "string"}
+  /setup/secure-access.mobileconfig:
+    get:
+      operationId: getSecureAccessProfile
+      tags: [Discovery]
+      security: []
+      description: Configuration profile that installs the server's local authority on iOS, iPadOS and macOS. Same as capabilities.secureAccess.profilePath.
+      responses:
+        '200':
+          description: The profile, as a download.
+          content:
+            application/x-apple-aspen-config:
+              schema: {"type": "string", "format": "binary"}
+        '404':
+          description: This server has no secure address.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /setup/secure-access.cer:
+    get:
+      operationId: getSecureAccessCertificate
+      tags: [Discovery]
+      security: []
+      description: The server's local authority certificate in DER. Same as capabilities.secureAccess.certificatePath.
+      responses:
+        '200':
+          description: The certificate, as a download.
+          content:
+            application/pkix-cert:
+              schema: {"type": "string", "format": "binary"}
+        '404':
+          description: This server has no secure address.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/capabilities:
     get:
       operationId: getCapabilities
@@ -337,7 +373,7 @@ paths:
     post:
       operationId: createPlayerIsolation
       tags: [Players]
-      description: Read bearer required. Local HTTP browser only; actual socket peer, Host, and exact Origin must be loopback. Creates a bounded ten-minute companion listener serving only a fixed first-party bootstrap for an enabled threaded Dolphin profile. No credentials, content, API, or registry resources are served by that listener.
+      description: Read bearer required. Local browser only; actual socket peer, Host, and exact Origin must be loopback, on the plain HTTP port or, when the server holds one, its secure HTTPS address (the Origin scheme must match the connection's). Creates a bounded ten-minute companion listener serving only a fixed first-party bootstrap for an enabled threaded Dolphin profile. No credentials, content, API, or registry resources are served by that listener.
       parameters:
         - { name: Origin, in: header, required: true, schema: { type: string } }
       requestBody:
@@ -348,7 +384,7 @@ paths:
             schema: { $ref: '#/components/schemas/PlayerIsolationDraft' }
       responses:
         '201':
-          description: Separate loopback origin and random fixed bootstrap route. Four active listeners globally and two per actor. Expired or closed sessions retain 404-only origins, up to 64 listeners per main-server lifetime, to prevent origin reuse while an old iframe may still run. All listeners close with the main server.
+          description: Separate loopback origin and random fixed bootstrap route. The companion uses the parent's scheme; an https parent gets an https companion served with the secure address's certificate. Four active listeners globally and two per actor. Expired or closed sessions retain 404-only origins, up to 64 listeners per main-server lifetime, to prevent origin reuse while an old iframe may still run. All listeners close with the main server.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/PlayerIsolationSession' }
@@ -361,7 +397,7 @@ paths:
     delete:
       operationId: closePlayerIsolation
       tags: [Players]
-      description: Close the caller actor's ephemeral local companion. Requires the same read bearer and local HTTP origin policy as creation. Foreign or expired session identifiers are not disclosed.
+      description: Close the caller actor's ephemeral local companion. Requires the same read bearer and local browser origin policy as creation. Foreign or expired session identifiers are not disclosed.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, pattern: '^[a-f0-9]{48}$' } }
         - { name: Origin, in: header, required: true, schema: { type: string } }
@@ -3108,6 +3144,30 @@ components:
           items: { type: string }
         bootstrapped: { type: boolean }
         trash: { $ref: '#/components/schemas/TrashPolicy' }
+        secureAccess: { $ref: '#/components/schemas/SecureAccess' }
+    SecureAccess:
+      type: object
+      description: >-
+        Present when the server also serves an HTTPS address for browsers, on the same host
+        and a second port, with a certificate from the server's own local authority. API
+        clients keep using the address they already have; nothing about the plain address
+        changes. A device trusts the authority once by installing profilePath (iOS, iPadOS,
+        macOS) or certificatePath (other systems). The authority carries non-critical name
+        constraints for .local names, localhost, and private, link-local and VPN addresses;
+        clients that enforce them accept it for nothing else.
+      required: [port, profilePath, certificatePath, fingerprint]
+      properties:
+        port: { type: integer, description: TCP port of the HTTPS address. }
+        profilePath: { type: string, description: Same-origin path of a configuration profile that installs the authority. }
+        certificatePath: { type: string, description: Same-origin path of the authority certificate in DER. }
+        fingerprint: { type: string, description: 'SHA-256 of the authority certificate, colon-separated upper-case hex, as Apple shows it under More Details.' }
+        names:
+          type: array
+          items: { type: string }
+          description: >-
+            Host names and addresses the HTTPS certificate covers, without brackets. A browser
+            that reached the plain address by another name should open the secure address at one
+            of these.
     TrashPolicy:
       type: object
       required: [retentionDays]
@@ -3254,7 +3314,7 @@ components:
       required: [id, url, expiresAt]
       properties:
         id: { type: string, pattern: '^[a-f0-9]{48}$' }
-        url: { type: string, format: uri, pattern: '^http://127\.0\.0\.1:[0-9]{1,5}/[a-f0-9]{48}/dolphin-sandbox\.html$' }
+        url: { type: string, format: uri, pattern: '^https?://127\.0\.0\.1:[0-9]{1,5}/[a-f0-9]{48}/dolphin-sandbox\.html$' }
         expiresAt: { type: string, format: date-time }
     PlayerConfiguration:
       type: object

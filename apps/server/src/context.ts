@@ -30,6 +30,8 @@ export interface ServerContext {
   localOwnerKey?: import('./local-owner-key.js').LocalOwnerKey | null;
   /** Set when the server was given an iCloud API token. See `icloud.ts`. */
   icloud?: import('./icloud.js').IcloudOptions;
+  /** The HTTPS listener for browsers, when this run holds one. See `secure-listener.ts`. */
+  secureAccess?: import('./secure-listener.js').SecureListener | null;
   /** Created on first use. See `blobGate` in `trash.ts`. */
   blobGate?: import('./trash.js').BlobGate;
 }

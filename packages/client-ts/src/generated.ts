@@ -52,6 +52,15 @@ export interface Capabilities {
   authentication: string[];
   bootstrapped?: boolean;
   trash?: TrashPolicy;
+  secureAccess?: SecureAccess;
+}
+
+export interface SecureAccess {
+  port: number;
+  profilePath: string;
+  certificatePath: string;
+  fingerprint: string;
+  names?: string[];
 }
 
 export interface TrashPolicy {

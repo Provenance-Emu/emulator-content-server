@@ -11,6 +11,7 @@ import {
   loadPlayerCatalogSnapshot,
   openServer,
 } from '@ecs/server';
+import { selectHttpsPort } from './https-port-options.js';
 import {
   addLocation,
   addRoot,
@@ -275,6 +276,9 @@ async function serveOnTerminal(dataDir: string, daemon: boolean): Promise<void> 
     // On the home network the server also holds 127.0.0.1 itself, so the key below can only
     // ever be sent to this process.
     await server.holdLoopback();
+    // A browser address on the home network; apps and third-party clients keep the plain port.
+    if (listen.httpsPort !== null)
+      await server.holdSecureAddress({ host: listen.host, port: listen.httpsPort });
     // Only the process that owns the listener writes the key the desktop app reads.
     await server.offerLocalOwnerSignIn();
   } catch (error) {
@@ -297,6 +301,18 @@ async function serveOnTerminal(dataDir: string, daemon: boolean): Promise<void> 
   }
   console.log(`listening on http://${listen.host}:${listen.port}`);
   if (uiDir) console.log(`interface at http://${listen.host}:${listen.port}/ui/`);
+  const secure = server.secureAddress();
+  if (secure) {
+    const at = (name: string) => (name.includes(':') ? `[${name}]` : name);
+    console.log(`secure interface for browsers at https://${at(secure.name)}:${secure.port}/ui/`);
+    // Another device may not resolve or reach every name; the certificate covers all of these.
+    for (const name of secure.alternatives)
+      console.log(`  or, if that does not open, https://${at(name)}:${secure.port}/ui/`);
+    console.log(
+      `trust it on each device once: http://${at(secure.name)}:${listen.port}/setup/secure-access.mobileconfig`,
+    );
+    console.log(`certificate authority fingerprint (SHA-256): ${secure.fingerprint}`);
+  }
   shutdown = async () => {
     await updates?.stop();
     await pluginManagement.close();
@@ -412,6 +428,11 @@ function serviceSpec(dataDir: string): ServiceSpec {
     allowLan: listen.allowLan,
     publicInternet: listen.publicInternet,
     tlsTerminated: listen.tlsTerminated,
+    ...(has('--no-https') || process.env.ECS_HTTPS === '0'
+      ? { httpsPort: null }
+      : has('--https-port') || process.env.ECS_HTTPS_PORT !== undefined
+        ? { httpsPort: listen.httpsPort }
+        : {}),
     bootstrapped: readBootstrapped(absolute),
     uid: process.getuid?.() ?? 0,
   };
@@ -437,19 +458,37 @@ function listenConfig(): {
   allowLan: boolean;
   publicInternet: boolean;
   tlsTerminated: boolean;
+  /** Null when no HTTPS address is served. */
+  httpsPort: number | null;
 } {
   const host = value('--host') ?? '127.0.0.1';
   const port = Number(value('--port') ?? process.env.ECS_PORT ?? DEFAULT_PORT);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Port is invalid');
+  const publicInternet = has('--public');
   return {
     host,
     port,
+    httpsPort: httpsPort(host, port, publicInternet),
     advertise: has('--advertise'),
     webdavEnabled: has('--webdav') || process.env.ECS_WEBDAV === '1',
     allowLan: has('--allow-lan') || process.env.ECS_ALLOW_LAN === '1',
-    publicInternet: has('--public'),
+    publicInternet,
     tlsTerminated: has('--tls-terminated') || process.env.ECS_TLS_TERMINATED === '1',
   };
+}
+
+function httpsPort(host: string, port: number, publicInternet: boolean): number | null {
+  const explicit = value('--https-port');
+  // A bare `--https-port` would otherwise read as absent and quietly take the default port.
+  if (has('--https-port') && (!explicit || explicit.startsWith('--')))
+    throw new Error('--https-port requires a port number');
+  return selectHttpsPort({
+    host,
+    port,
+    publicInternet,
+    disabled: has('--no-https') || process.env.ECS_HTTPS === '0',
+    explicit: explicit ?? process.env.ECS_HTTPS_PORT,
+  });
 }
 
 function chdmanPath(): string | undefined {
@@ -484,7 +523,7 @@ function has(name: string): boolean {
 
 function printHelp(): void {
   console.log(`ecs init --data ./content-data
-ecs serve --data ./content-data [--host 127.0.0.1] [--port ${DEFAULT_PORT}] [--advertise] [--webdav] [--chdman <absolute-path>] [--ui <dir>|none] [--player-dir <absolute-path>] [--player-plugins <absolute-path>] [--player-catalog <absolute-file> --player-catalog-id <sha256>] [--matching-plugins <dir>]
+ecs serve --data ./content-data [--host 127.0.0.1] [--port ${DEFAULT_PORT}] [--advertise] [--webdav] [--chdman <absolute-path>] [--https-port 8443|--no-https] [--ui <dir>|none] [--player-dir <absolute-path>] [--player-plugins <absolute-path>] [--player-catalog <absolute-file> --player-catalog-id <sha256>] [--matching-plugins <dir>]
 ecs player-catalog export --to <new-file>
 ecs doctor --data ./content-data
 ecs backup --data ./content-data --to ./backup
@@ -497,7 +536,7 @@ ecs locations use --data ./content-data --id <locationId>
 ecs locations use --data ./content-data --primary
 ecs locations remove --data ./content-data --id <locationId>
 ecs scan --data ./content-data [--id <rootId>]
-ecs service install --data ./content-data [--host 127.0.0.1] [--port ${DEFAULT_PORT}] [--webdav] [--chdman <absolute-path>] [--player-dir <absolute-path>] [--player-plugins <absolute-path>] [--player-catalog <absolute-file> --player-catalog-id <sha256>]
+ecs service install --data ./content-data [--host 127.0.0.1] [--port ${DEFAULT_PORT}] [--webdav] [--https-port 8443|--no-https] [--chdman <absolute-path>] [--player-dir <absolute-path>] [--player-plugins <absolute-path>] [--player-catalog <absolute-file> --player-catalog-id <sha256>]
 ecs service uninstall --data ./content-data
 ecs service status --data ./content-data`);
 }

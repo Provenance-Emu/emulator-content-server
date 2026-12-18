@@ -35,7 +35,9 @@ export function isolatedPlayerUrl(session: IsolationSession, parentOrigin: strin
   const url = new URL(session.url);
   const parent = new URL(parentOrigin);
   if (
-    url.protocol !== 'http:' ||
+    // https only beside a page on the secure address, which cannot frame an http companion.
+    (url.protocol !== 'http:' && url.protocol !== 'https:') ||
+    url.protocol !== parent.protocol ||
     url.hostname !== '127.0.0.1' ||
     !url.port ||
     url.port === parent.port ||

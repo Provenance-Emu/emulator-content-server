@@ -95,6 +95,7 @@ import {
 } from './library-jobs.js';
 import { accessView, peerAddress } from './local-access.js';
 import { reserveContentRoots } from './root-mutations.js';
+import { SECURE_CERTIFICATE_PATH, SECURE_PROFILE_PATH } from './secure-access.js';
 import { registerSourceGroups } from './source-groups.js';
 import { registerSourceMatching } from './source-matching.js';
 import { organizationFolderIdentity, registerSourceOrganization } from './source-organization.js';
@@ -314,7 +315,8 @@ export function registerRoutes(
         [
           "default-src 'none'",
           "script-src 'self'",
-          "frame-src 'self' http://127.0.0.1:*",
+          // A page on the secure address gets its Dolphin companion over https.
+          "frame-src 'self' http://127.0.0.1:* https://127.0.0.1:*",
           "style-src 'self'",
           "img-src 'self' data: blob: https://raw.githubusercontent.com",
           "connect-src 'self' https://emuskins.com https://raw.githubusercontent.com https://deltastyles.com",
@@ -356,6 +358,17 @@ export function registerRoutes(
       icloudSaves: context.icloud !== undefined,
       webPlayback: Boolean(context.player || context.playerProfiles.size),
       trashRetentionDays: TRASH_RETENTION_DAYS,
+      ...(context.secureAccess
+        ? {
+            secureAccess: {
+              port: context.secureAccess.port,
+              profilePath: SECURE_PROFILE_PATH,
+              certificatePath: SECURE_CERTIFICATE_PATH,
+              fingerprint: context.secureAccess.material().authorityFingerprint,
+              names: context.secureAccess.material().names,
+            },
+          }
+        : {}),
     });
   });
 

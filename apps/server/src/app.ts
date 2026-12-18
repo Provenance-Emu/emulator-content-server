@@ -32,6 +32,8 @@ import { loadPlayerCatalogSnapshot } from './player-catalog-file.js';
 import { registerPlayerIsolation } from './player-isolation.js';
 import { loadPlayerProfiles } from './player-profiles.js';
 import { registerRoutes } from './routes.js';
+import { registerSecureAccess } from './secure-access.js';
+import { holdSecureListener, secureAddressNames } from './secure-listener.js';
 import { registerServerUpdates, type ServerUpdates } from './server-updates.js';
 import { type RetentionResult, scheduleRetention } from './trash.js';
 import { davAuthenticator, isDavRequest, registerWebDav } from './webdav.js';
@@ -88,6 +90,23 @@ export async function openServer(options: OpenServerOptions): Promise<{
    * a server without local trust, Windows, or a folder that cannot take the file.
    */
   offerLocalOwnerSignIn: () => Promise<boolean>;
+  /**
+   * Call after `listen`. Opens an HTTPS listener for browsers with a certificate from this
+   * server's own local authority. The plain port and every API client are unaffected. False when
+   * it could not be opened.
+   */
+  holdSecureAddress: (listen: { host: string; port: number }) => Promise<boolean>;
+  /**
+   * The HTTPS address this run serves, named for the home network, or null. `name` is the
+   * covered name likeliest to be reachable from another device; `alternatives` are a few other
+   * covered names, since the server cannot know which of them a device can resolve or route to.
+   */
+  secureAddress: () => {
+    name: string;
+    alternatives: string[];
+    port: number;
+    fingerprint: string;
+  } | null;
   /**
    * Call after `listen` and before `offerLocalOwnerSignIn`. When the server listens beyond
    * loopback, also binds `127.0.0.1` on the same port so no other program can stand in for it
@@ -182,6 +201,11 @@ export async function openServer(options: OpenServerOptions): Promise<{
     catalog.close();
   });
   let loopback: import('node:http').Server | null = null;
+  /** The host the secure listener was bound to, preferred when the certificate covers it. */
+  let secureHost: string | undefined;
+  let secureOpening: Promise<boolean> | null = null;
+  /** Set once shutdown starts, so no secure listener opens after it. */
+  let closing = false;
   return {
     app,
     catalog,
@@ -189,6 +213,41 @@ export async function openServer(options: OpenServerOptions): Promise<{
       if (!context.localTrust || loopback) return loopback !== null;
       loopback = await holdLoopbackListener(app);
       return loopback !== null;
+    },
+    /**
+     * Opens the HTTPS address for browsers on `port` beside the plain one. False when it could
+     * not be opened; the server keeps running on plain HTTP either way.
+     */
+    holdSecureAddress: async (listen: { host: string; port: number }) => {
+      if (closing) return false;
+      if (context.secureAccess) return true;
+      // Calls made while one is opening share it, so a second listener is never bound and lost.
+      if (!secureOpening) {
+        secureHost = listen.host.replace(/^\[|\]$/g, '').toLowerCase();
+        secureOpening = holdSecureListener(app, {
+          dataDir,
+          label: context.catalog.server().displayName,
+          host: listen.host,
+          port: listen.port,
+        })
+          .then((listener) => {
+            context.secureAccess = listener;
+            return listener !== null;
+          })
+          .finally(() => {
+            secureOpening = null;
+          });
+      }
+      return secureOpening;
+    },
+    secureAddress: () => {
+      const secure = context.secureAccess;
+      if (!secure) return null;
+      return {
+        ...secureAddressNames(secure.material().names, secureHost),
+        port: secure.port,
+        fingerprint: secure.material().authorityFingerprint,
+      };
     },
     offerLocalOwnerSignIn: async () => {
       if (!context.localTrust || context.localOwnerKey) return !!context.localOwnerKey;
@@ -199,6 +258,11 @@ export async function openServer(options: OpenServerOptions): Promise<{
       await context.localOwnerKey?.remove();
       await closeLoopbackListener(loopback);
       loopback = null;
+      closing = true;
+      // A listener still opening binds after this, so wait for it and close it too.
+      await secureOpening?.catch(() => false);
+      await context.secureAccess?.close();
+      context.secureAccess = null;
       await app.close();
     },
     runRetention: (now) => app.runRetention(now),
@@ -391,6 +455,7 @@ export async function buildApp(
   registerFolderWatchRoutes(app, context, folderWatcher);
   registerWebDav(app, context);
   registerApiDocs(app);
+  registerSecureAccess(app, context);
   registerRoutes(app, context, (rootId) => folderWatcher.reconcile(rootId), startup?.activated);
   registerPluginManagement(app, context, pluginManagement);
   registerPlayerManagement(app, context);

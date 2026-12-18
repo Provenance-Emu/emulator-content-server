@@ -1,8 +1,10 @@
 import { randomBytes } from 'node:crypto';
 import { lstat } from 'node:fs/promises';
-import { createServer, type Server } from 'node:http';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { createServer as createSecureServer } from 'node:https';
 import { isIP } from 'node:net';
 import { join } from 'node:path';
+import type { TLSSocket } from 'node:tls';
 import { DomainError } from '@ecs/domain';
 import type { PlayerIsolationSession } from '@ecs/protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
@@ -21,6 +23,8 @@ interface Entry {
   server?: Server;
   timer?: ReturnType<typeof setTimeout>;
 }
+/** Key and certificate (covering 127.0.0.1) for companions of a page on the secure address. */
+export type IsolationTls = () => { key: string; cert: string } | null;
 interface HostOptions {
   maxSessions?: number;
   maxOrigins?: number;
@@ -33,10 +37,11 @@ function loopback(address: string): boolean {
   const ipv4 = address.startsWith('::ffff:') ? address.slice(7) : address;
   return isIP(ipv4) === 4 && ipv4.split('.')[0] === '127';
 }
+/** A loopback browser origin, on the plain address (http) or the secure one (https). */
 function localOrigin(value: string): URL | null {
   try {
     const url = new URL(value);
-    return url.protocol === 'http:' &&
+    return (url.protocol === 'http:' || url.protocol === 'https:') &&
       !url.username &&
       !url.password &&
       url.origin === value &&
@@ -47,25 +52,31 @@ function localOrigin(value: string): URL | null {
     return null;
   }
 }
-/** Origin comes only from the browser's same-origin request; proxy headers never participate. */
+/**
+ * Origin comes only from the browser's same-origin request; proxy headers never participate. The
+ * scheme is the connection's own: https only for a TLS socket (the secure listener), and a
+ * forwarded protocol that disagrees with the socket is refused.
+ */
 function parentOrigin(request: FastifyRequest): string {
   const origin = request.headers.origin,
     authority = request.headers.host;
+  const scheme =
+    (request.raw.socket as TLSSocket | undefined)?.encrypted === true ? 'https' : 'http';
   if (
-    request.protocol !== 'http' ||
+    request.protocol !== scheme ||
     !loopback(peerAddress(request)) ||
     typeof origin !== 'string' ||
     typeof authority !== 'string' ||
     authority.length > 128
   )
-    throw new DomainError('forbidden', 403, 'Isolated playback requires a local HTTP browser');
+    throw new DomainError('forbidden', 403, 'Isolated playback requires a local browser');
   const parent = localOrigin(origin);
   if (
     !parent ||
     authority.includes('/') ||
     authority.includes('\\') ||
     authority.includes('@') ||
-    `http://${authority}` !== parent.origin
+    `${scheme}://${authority}` !== parent.origin
   )
     throw new DomainError('forbidden', 403, 'Isolated playback requires the local browser origin');
   return parent.origin;
@@ -99,6 +110,8 @@ export class PlayerIsolationHost {
   constructor(
     private readonly bootstrap: () => Promise<Buffer>,
     options: HostOptions = {},
+    /** Without it, only a page on the plain address can have a companion. */
+    private readonly tls: IsolationTls = () => null,
   ) {
     this.maxSessions = options.maxSessions ?? 4;
     this.maxOrigins = options.maxOrigins ?? 64;
@@ -114,8 +127,14 @@ export class PlayerIsolationHost {
   }
   private async allocate(actor: string, origin: string): Promise<PlayerIsolationSession> {
     if (this.closed) throw new DomainError('not-found', 404, 'Isolated playback is unavailable');
-    if (!localOrigin(origin))
-      throw new DomainError('forbidden', 403, 'Local parent origin is required');
+    const parent = localOrigin(origin);
+    if (!parent) throw new DomainError('forbidden', 403, 'Local parent origin is required');
+    // A page on the secure address cannot frame an http companion (mixed content), so its
+    // companion is served over TLS with the secure address's own certificate, which covers
+    // 127.0.0.1. The companion is still a fresh loopback port: a separate origin, as before.
+    const tls = parent.protocol === 'https:' ? this.tls() : null;
+    if (parent.protocol === 'https:' && !tls)
+      throw new DomainError('forbidden', 403, 'This server has no secure address');
     const now = Date.now();
     for (const [key, values] of this.hits) {
       const recent = values.filter((seen) => seen > now - WINDOW_MS);
@@ -161,58 +180,59 @@ export class PlayerIsolationHost {
         `frame-ancestors ${origin}`,
         'sandbox allow-scripts allow-same-origin',
       ].join('; ');
-      const server = createServer(
-        {
-          maxHeaderSize: 8192,
-          requestTimeout: 5000,
-          headersTimeout: 5000,
-          connectionsCheckingInterval: 1000,
-        },
-        (request, response) => {
-          const address = server.address();
-          const headerNames = request.rawHeaders
-            .filter((_value, index) => index % 2 === 0)
-            .map((name) => name.toLowerCase());
-          response.setHeader('connection', 'close');
-          if (
-            !address ||
-            typeof address === 'string' ||
-            headerNames.length > 32 ||
-            headerNames.filter((name) => name === 'host').length !== 1 ||
-            headerNames.includes('authorization') ||
-            headerNames.includes('cookie') ||
-            this.closed ||
-            this.entries.get(id) !== entry ||
-            request.method !== 'GET' ||
-            request.url !== route ||
-            request.headers.host !== `127.0.0.1:${address.port}` ||
-            !loopback(request.socket.remoteAddress ?? '') ||
-            request.headers.authorization !== undefined ||
-            request.headers.cookie !== undefined
-          ) {
-            response.writeHead(404, {
-              'cache-control': 'no-store',
-              'x-content-type-options': 'nosniff',
-            });
-            response.end();
-            return;
-          }
-          response.writeHead(200, {
-            'content-type': 'text/html; charset=utf-8',
-            'content-length': html.length,
-            'content-security-policy': policy,
+      const limits = {
+        maxHeaderSize: 8192,
+        requestTimeout: 5000,
+        headersTimeout: 5000,
+        connectionsCheckingInterval: 1000,
+      };
+      const handler = (request: IncomingMessage, response: ServerResponse) => {
+        const address = server.address();
+        const headerNames = request.rawHeaders
+          .filter((_value, index) => index % 2 === 0)
+          .map((name) => name.toLowerCase());
+        response.setHeader('connection', 'close');
+        if (
+          !address ||
+          typeof address === 'string' ||
+          headerNames.length > 32 ||
+          headerNames.filter((name) => name === 'host').length !== 1 ||
+          headerNames.includes('authorization') ||
+          headerNames.includes('cookie') ||
+          this.closed ||
+          this.entries.get(id) !== entry ||
+          request.method !== 'GET' ||
+          request.url !== route ||
+          request.headers.host !== `127.0.0.1:${address.port}` ||
+          !loopback(request.socket.remoteAddress ?? '') ||
+          request.headers.authorization !== undefined ||
+          request.headers.cookie !== undefined
+        ) {
+          response.writeHead(404, {
             'cache-control': 'no-store',
-            'cross-origin-embedder-policy': 'require-corp',
-            'cross-origin-resource-policy': 'cross-origin',
-            'origin-agent-cluster': '?1',
-            'referrer-policy': 'no-referrer',
             'x-content-type-options': 'nosniff',
-            'permissions-policy':
-              'autoplay=(self), gamepad=(self), cross-origin-isolated=(self), camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=(), display-capture=(), screen-wake-lock=(), clipboard-read=(), clipboard-write=(), fullscreen=(), accelerometer=(), gyroscope=(), magnetometer=(), publickey-credentials-get=()',
           });
-          response.end(html);
-        },
-      );
+          response.end();
+          return;
+        }
+        response.writeHead(200, {
+          'content-type': 'text/html; charset=utf-8',
+          'content-length': html.length,
+          'content-security-policy': policy,
+          'cache-control': 'no-store',
+          'cross-origin-embedder-policy': 'require-corp',
+          'cross-origin-resource-policy': 'cross-origin',
+          'origin-agent-cluster': '?1',
+          'referrer-policy': 'no-referrer',
+          'x-content-type-options': 'nosniff',
+          'permissions-policy':
+            'autoplay=(self), gamepad=(self), cross-origin-isolated=(self), camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=(), display-capture=(), screen-wake-lock=(), clipboard-read=(), clipboard-write=(), fullscreen=(), accelerometer=(), gyroscope=(), magnetometer=(), publickey-credentials-get=()',
+        });
+        response.end(html);
+      };
+      const server: Server = tls
+        ? createSecureServer({ ...limits, key: tls.key, cert: tls.cert }, handler)
+        : createServer(limits, handler);
       entry.server = server;
       server.maxConnections = 8;
       server.maxHeadersCount = 32;
@@ -240,7 +260,7 @@ export class PlayerIsolationHost {
       entry.timer.unref();
       return {
         id,
-        url: `http://127.0.0.1:${address.port}${route}`,
+        url: `${tls ? 'https' : 'http'}://127.0.0.1:${address.port}${route}`,
         expiresAt: new Date(Date.now() + this.ttlMs).toISOString(),
       };
     } catch {
@@ -283,16 +303,23 @@ export class PlayerIsolationHost {
 
 export function registerPlayerIsolation(app: FastifyInstance, context: ServerContext): void {
   let bootstrap: Promise<Buffer> | undefined;
-  const host = new PlayerIsolationHost(async () => {
-    if (
-      !context.uiDir ||
-      !(await lstat(context.uiDir)).isDirectory() ||
-      !(await lstat(join(context.uiDir, 'play'))).isDirectory()
-    )
-      throw new Error('Missing UI bootstrap');
-    bootstrap ??= readRegular(context.uiDir, 'play/dolphin-sandbox.html', BOOTSTRAP_BYTES);
-    return bootstrap;
-  });
+  const host = new PlayerIsolationHost(
+    async () => {
+      if (
+        !context.uiDir ||
+        !(await lstat(context.uiDir)).isDirectory() ||
+        !(await lstat(join(context.uiDir, 'play'))).isDirectory()
+      )
+        throw new Error('Missing UI bootstrap');
+      bootstrap ??= readRegular(context.uiDir, 'play/dolphin-sandbox.html', BOOTSTRAP_BYTES);
+      return bootstrap;
+    },
+    {},
+    () => {
+      const material = context.secureAccess?.material();
+      return material ? { key: material.key, cert: material.cert } : null;
+    },
+  );
   app.addHook('preClose', () => host.close());
   app.post('/api/v1/player/isolated-sessions', { bodyLimit: 1024 }, async (request, reply) => {
     const actor = readActor(request),
