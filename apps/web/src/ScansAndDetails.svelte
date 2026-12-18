@@ -3,13 +3,14 @@
   import { ContentError } from '@ecs/client';
   import { onMount } from 'svelte';
   import type { ServerContext } from './lib/application';
-  import { automaticText, missingCount, overviewTotals } from './lib/library-overview';
+  import { automaticText, coverage, folderName, folderStatus, missingCount, overviewTotals } from './lib/library-overview';
   import { explain } from './lib/problems';
   import DiscConversion from './DiscConversion.svelte';
   import FolderOrganizationPolicy from './FolderOrganizationPolicy.svelte';
   import FolderWatchPolicy from './FolderWatchPolicy.svelte';
   import LibraryCleanup from './LibraryCleanup.svelte';
   import LibraryJobs from './LibraryJobs.svelte';
+  import ActionMenu from './components/ActionMenu.svelte';
   import Modal from './components/Modal.svelte';
 
   let {
@@ -114,7 +115,7 @@
 
 {#if folderPolicy}
   <Modal
-    title={folderPolicy.kind === 'watch' ? 'Folder watching' : folderPolicy.kind === 'disc' ? 'CHD conversion' : 'Automatic organization'}
+    title={folderPolicy.kind === 'watch' ? 'Folder watching' : folderPolicy.kind === 'disc' ? 'Disc compression (CHD)' : 'Automatic organization'}
     onclose={() => (folderPolicy = null)}
   >
     {#if folderPolicy.kind === 'watch'}
@@ -153,52 +154,62 @@
       <div class="table-scroll">
         <table class="scan-folders">
           <thead>
-            <tr><th>Folder</th><th>Games</th><th>Details</th><th>Covers</th><th>Status</th><th>Actions</th></tr>
+            <tr><th>Folder</th><th>Status</th><th class="numeric">Games</th><th>Details</th><th>Covers</th><th><span class="visually-hidden">Actions</span></th></tr>
           </thead>
           <tbody>
             {#each overview.folders as folder (folder.rootId)}
               {@const root = { id: folder.rootId, label: folder.label, libraryId: folder.libraryId }}
               {@const summary = summaries.find((entry) => entry.root.id === root.id)}
+              {@const status = folderStatus(overview.automaticMatching, folder, summary)}
+              {@const lookup = missingCount(folder) > 0}
               <tr>
-                <td><strong>{folder.label}</strong><small class="dim">{libraryName(folder.libraryId)}</small></td>
-                <td data-label="Games">{count(folder.games)}</td>
-                <td data-label="Details">{count(folder.withDetails)}</td>
-                <td data-label="Covers">{count(folder.withCover)}</td>
-                <td>
-                  {#if summary}
-                    <small class:problem={summary.scanState === 'failed'}>
-                      {summary.online === false ? 'Folder offline.'
-                        : summary.scanState === 'pending' ? 'Checking files…'
-                        : summary.scanState === 'failed' ? 'File check stopped. Check files to retry.'
-                        : summary.lastScanAt ? `Files checked ${new Date(summary.lastScanAt).toLocaleString()}.`
-                        : 'Waiting for the first file check.'}
-                    </small>
-                  {/if}
-                  {automaticText(overview.automaticMatching, folder)}
-                  {#if folder.unavailable}<small class="dim">{count(folder.unavailable)} offline or not downloaded.</small>{/if}
-                  {#if typeof folder.automatic.stoppedJobId === 'string'}
-                    <small><button type="button" onclick={() => showJob(String(folder.automatic.stoppedJobId))}>Review stopped lookup</button></small>
-                  {:else if typeof folder.automatic.jobId === 'string'}
-                    <small><button type="button" onclick={() => showJob(String(folder.automatic.jobId))}>View lookup activity</button></small>
-                  {/if}
+                <td class="scan-folder" title={folder.label}>
+                  <strong>{folderName(folder.label)}</strong>
+                  <small class="dim">{libraryName(folder.libraryId)}</small>
                 </td>
+                <td class="scan-status">
+                  <span class="status-pill {status.tone}">{status.label}</span>
+                  <small class="dim">
+                    {#if summary?.lastScanAt && summary.online !== false && summary.scanState !== 'pending'}Files checked {new Date(summary.lastScanAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}. {/if}{automaticText(overview.automaticMatching, folder)}
+                  </small>
+                  {#if folder.unavailable}<small class="dim">{count(folder.unavailable)} offline or not downloaded.</small>{/if}
+                </td>
+                <td class="numeric" data-label="Games">{count(folder.games)}</td>
+                {#each [['Details', folder.withDetails], ['Covers', folder.withCover]] as [name, part] (name)}
+                  {@const percent = coverage(Number(part), folder.games)}
+                  <td data-label={String(name)}>
+                    <div class="meter" title={`${count(Number(part))} of ${count(folder.games)} have ${String(name).toLowerCase()}`}>
+                      <span>{percent}%</span>
+                      <span class="meter-track" aria-hidden="true"><span class="meter-fill" style:width={`${percent}%`}></span></span>
+                    </div>
+                  </td>
+                {/each}
                 <td>
-                  <div class="scan-actions">
-                    <button type="button" disabled={!!busy} aria-label={`Check files in ${folder.label}`} onclick={() => void run('scan', folder.rootId)}>Check files</button>
-                    {#if missingCount(folder)}<button type="button" disabled={!!busy} aria-label={`Look up details and covers in ${folder.label}`} onclick={() => void run('match', folder.rootId)}>Look up details</button>{/if}
-                    <button
-                      type="button"
-                      aria-label={`Watch settings for ${folder.label}`}
-                      onclick={() => (folderPolicy = { kind: 'watch', root })}
-                    >Watch settings</button>
-                    <button
-                      type="button"
-                      aria-label={`Organization settings for ${folder.label}`}
-                      onclick={() => (folderPolicy = { kind: 'organization', root })}
-                    >Organization</button>
-                    <button type="button" aria-label={`CHD conversion settings for ${folder.label}`}
-                      onclick={() => (folderPolicy = { kind: 'disc', root })}
-                    >CHD conversion</button>
+                  <div class="row-actions">
+                    {#if typeof folder.automatic.stoppedJobId === 'string'}
+                      <button type="button" class="small primary" onclick={() => showJob(String(folder.automatic.stoppedJobId))}>Review</button>
+                    {:else if lookup}
+                      <button type="button" class="small" disabled={!!busy} aria-label={`Look up details and covers in ${folder.label}`} onclick={() => void run('match', folder.rootId)}>Look up details</button>
+                    {:else}
+                      <button type="button" class="small" disabled={!!busy} aria-label={`Check files in ${folder.label}`} onclick={() => void run('scan', folder.rootId)}>Check files</button>
+                    {/if}
+                    <ActionMenu
+                      label={`More actions for ${folder.label}`}
+                      actions={[
+                        ...(typeof folder.automatic.stoppedJobId === 'string' || lookup
+                          ? [{ label: 'Check files', detail: 'Find added, changed and removed games.', disabled: !!busy, onselect: () => void run('scan', folder.rootId) }]
+                          : []),
+                        ...(typeof folder.automatic.stoppedJobId === 'string' && lookup
+                          ? [{ label: 'Look up details', detail: 'Fetch missing details and covers.', disabled: !!busy, onselect: () => void run('match', folder.rootId) }]
+                          : []),
+                        ...(typeof folder.automatic.jobId === 'string'
+                          ? [{ label: 'View lookup activity', onselect: () => showJob(String(folder.automatic.jobId)) }]
+                          : []),
+                        { label: 'Watch for changes…', detail: 'When the server rechecks this folder.', onselect: () => (folderPolicy = { kind: 'watch', root }) },
+                        { label: 'Organization…', detail: 'Rename and sort files automatically.', onselect: () => (folderPolicy = { kind: 'organization', root }) },
+                        { label: 'Disc compression (CHD)…', detail: 'Shrink CD and DVD images into one compressed file that emulators play directly.', onselect: () => (folderPolicy = { kind: 'disc', root }) },
+                      ]}
+                    />
                   </div>
                 </td>
               </tr>

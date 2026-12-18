@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { LibraryOverviewFolder } from '@ecs/client';
-import { automaticText, missingCount, overviewTotals } from '../src/lib/library-overview.js';
+import {
+  automaticText,
+  coverage,
+  folderName,
+  folderStatus,
+  missingCount,
+  overviewTotals,
+} from '../src/lib/library-overview.js';
 
 const folder = (patch: Partial<LibraryOverviewFolder> = {}): LibraryOverviewFolder => ({
   rootId: 'root',
@@ -56,4 +63,67 @@ test('every automatic state has a plain sentence and never claims work that did 
     automaticText(true, folder({ withDetails: 10, withCover: 10 })),
     'All games have details and a cover.',
   );
+});
+
+test('folder status is one short word with its tone', () => {
+  const summary = (patch: Record<string, unknown> = {}) => ({
+    online: true as boolean | null,
+    scanState: 'idle',
+    lastScanAt: '2026-12-17T10:00:00Z' as string | null,
+    ...patch,
+  });
+  assert.deepEqual(folderStatus(true, folder(), summary({ online: false })), {
+    label: 'Offline',
+    tone: 'danger',
+  });
+  assert.deepEqual(folderStatus(true, folder(), summary({ scanState: 'pending' })), {
+    label: 'Checking',
+    tone: 'active',
+  });
+  assert.deepEqual(folderStatus(true, folder(), summary({ scanState: 'failed' })), {
+    label: 'Check stopped',
+    tone: 'danger',
+  });
+  assert.deepEqual(folderStatus(true, folder({ automatic: { jobState: 'running' } }), summary()), {
+    label: 'Looking up',
+    tone: 'active',
+  });
+  assert.deepEqual(folderStatus(true, folder({ automatic: { stoppedJobId: 'job' } }), summary()), {
+    label: 'Needs review',
+    tone: 'attention',
+  });
+  assert.deepEqual(folderStatus(true, folder({ automatic: { review: 3 } }), summary()), {
+    label: 'Needs review',
+    tone: 'attention',
+  });
+  assert.deepEqual(folderStatus(true, folder({ automatic: { state: 'waiting' } }), summary()), {
+    label: 'Queued',
+    tone: 'neutral',
+  });
+  assert.deepEqual(folderStatus(true, folder({ withDetails: 10, withCover: 10 }), summary()), {
+    label: 'Up to date',
+    tone: 'positive',
+  });
+  assert.deepEqual(folderStatus(true, folder(), summary({ lastScanAt: null })), {
+    label: 'Not checked',
+    tone: 'neutral',
+  });
+  assert.deepEqual(folderStatus(true, folder(), undefined), {
+    label: 'Missing details',
+    tone: 'neutral',
+  });
+});
+
+test('coverage is a whole percent and never divides by zero', () => {
+  assert.equal(coverage(44, 100), 44);
+  assert.equal(coverage(1, 3), 33);
+  assert.equal(coverage(0, 0), 0);
+  assert.equal(coverage(5, 4), 100);
+});
+
+test('app container folder names read as their app', () => {
+  assert.equal(folderName('iCloud~com~joemattiello~iCube'), 'iCloud › iCube');
+  assert.equal(folderName('iCloud~org~provenance-emu~provenance'), 'iCloud › provenance');
+  assert.equal(folderName('ROMS (Drobo)'), 'ROMS (Drobo)');
+  assert.equal(folderName('a~b'), 'a~b');
 });

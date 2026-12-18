@@ -41,10 +41,10 @@ for (const device of [
         fixture.requests.filter((request) => request === 'POST /api/v1/device-tokens'),
       ).toEqual([]);
       expect((await name.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(
-        device.hasTouch ? 44 : 36,
+        device.hasTouch ? 44 : 32,
       );
       expect((await create.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(
-        device.hasTouch ? 44 : 36,
+        device.hasTouch ? 44 : 32,
       );
 
       let release = () => {};

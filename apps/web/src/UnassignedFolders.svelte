@@ -97,7 +97,7 @@
 {/if}
 <style>
   .existing-folders { border:1px solid var(--line); padding:1rem; margin-block:1rem; }
-  .existing-folders h2 { margin-top:0; font-size:1.1rem; }
+  .existing-folders h2 { margin-top:0; font-size:var(--text-title); }
   .existing-folder-list { max-height:13rem; overflow:auto; margin-block:.6rem; }
   .existing-folder-choice { display:flex; flex-direction:row; align-items:flex-start; gap:.65rem; padding:.45rem 0; }
   .existing-folder-choice input { width:auto; flex:none; margin-top:.25rem; }

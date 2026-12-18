@@ -75,7 +75,7 @@ for (const device of [
       ).toBeDisabled();
       const enable = extra.getByRole('button', { name: 'Enable Extra emulator', exact: true });
       expect((await enable.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(
-        device.hasTouch ? 44 : 36,
+        device.hasTouch ? 44 : 32,
       );
       await tabs.getByRole('tab', { name: 'Installed', exact: true }).focus();
       await page.keyboard.press('ArrowRight');

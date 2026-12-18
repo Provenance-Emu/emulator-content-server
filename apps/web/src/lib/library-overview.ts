@@ -52,3 +52,50 @@ export function automaticText(enabled: boolean, folder: LibraryOverviewFolder): 
       return 'Details or covers are missing.';
   }
 }
+
+export type StatusTone = 'neutral' | 'active' | 'attention' | 'positive' | 'danger';
+export interface FolderStatus {
+  label: string;
+  tone: StatusTone;
+}
+interface FolderScan {
+  online: boolean | null;
+  scanState: string;
+  lastScanAt: string | null;
+}
+
+/** One short state for a folder's row, most urgent first; the sentence beside it says the rest. */
+export function folderStatus(
+  enabled: boolean,
+  folder: LibraryOverviewFolder,
+  scan: FolderScan | undefined,
+): FolderStatus {
+  const { jobState, state, stoppedJobId, review } = folder.automatic;
+  if (scan?.online === false) return { label: 'Offline', tone: 'danger' };
+  if (scan?.scanState === 'failed') return { label: 'Check stopped', tone: 'danger' };
+  if (scan?.scanState === 'pending') return { label: 'Checking', tone: 'active' };
+  if (jobState === 'running') return { label: 'Looking up', tone: 'active' };
+  if (typeof stoppedJobId === 'string' || (typeof review === 'number' && review > 0))
+    return { label: 'Needs review', tone: 'attention' };
+  if (scan && !scan.lastScanAt) return { label: 'Not checked', tone: 'neutral' };
+  if (folder.games && !missingCount(folder)) return { label: 'Up to date', tone: 'positive' };
+  if (enabled && (jobState === 'queued' || state === 'waiting'))
+    return { label: 'Queued', tone: 'neutral' };
+  return { label: 'Missing details', tone: 'neutral' };
+}
+
+/** Whole percent of `part` in `total`, capped at 100. */
+export function coverage(part: number, total: number): number {
+  if (total <= 0) return 0;
+  return Math.min(100, Math.floor((part / total) * 100));
+}
+
+/**
+ * An app's iCloud container shows as `iCloud~com~maker~App`; name it by the app instead.
+ * Anything else is left exactly as the owner named it.
+ */
+export function folderName(label: string): string {
+  const parts = label.split('~');
+  if (parts[0] === 'iCloud' && parts.length >= 3) return `iCloud › ${parts.at(-1)}`;
+  return label;
+}

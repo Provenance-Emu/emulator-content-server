@@ -131,6 +131,9 @@
   --text-body: 0.9375rem;
   --text-label: 0.8125rem;
   --text-small: 0.75rem;
+  --text-title: 1.0625rem;
+  --text-heading: 1.375rem;
+  --text-display: clamp(1.45rem, 2.2vw, 1.75rem);
   --leading-body: 1.5;
   --weight-medium: 500;
   --weight-semibold: 600;
@@ -148,7 +151,8 @@
   --radius-dialog: 1.15rem;
   --radius-pill: 999px;
   --control-height-touch: 2.75rem;
-  --control-height-desktop: 2.25rem;
+  --control-height-desktop: 2rem;
+  --control-height-compact: 1.75rem;
   --control-height: var(--control-height-touch);
   --control-padding-block: 0.6rem;
   --control-padding-inline: 0.9rem;
@@ -205,20 +209,20 @@ main {
 }
 
 h1 {
-  font-size: 1.4rem;
+  font-size: var(--text-heading);
   font-weight: var(--weight-semibold);
   line-height: 1.15;
   margin: 0 0 0.25rem;
 }
 
 h3 {
-  font-size: 1rem;
+  font-size: var(--text-body);
   font-weight: var(--weight-semibold);
   margin: 1rem 0 0.35rem;
 }
 
 h2 {
-  font-size: 1.0625rem;
+  font-size: var(--text-title);
   font-weight: var(--weight-semibold);
   letter-spacing: -0.015em;
   color: var(--ink);
@@ -318,9 +322,7 @@ button {
   background: var(--color-control);
   font-weight: var(--weight-medium);
   cursor: pointer;
-  box-shadow:
-    var(--shadow-control),
-    inset 0 1px 0 var(--color-highlight);
+  box-shadow: none;
   transition:
     background-color var(--motion-control) var(--ease-out),
     border-color var(--motion-control) var(--ease-out),
@@ -634,7 +636,7 @@ button[aria-current="page"],
 .eyebrow,
 .nav-label {
   color: var(--ink-dim);
-  font-size: 0.6875rem;
+  font-size: var(--text-small);
   font-weight: var(--weight-medium);
   text-transform: uppercase;
   letter-spacing: 0.08em;
@@ -693,7 +695,7 @@ button[aria-current="page"],
   flex-wrap: wrap;
 }
 h1 {
-  font-size: clamp(1.45rem, 2.2vw, 1.75rem);
+  font-size: var(--text-display);
   letter-spacing: -0.022em;
 }
 .page-heading p {
@@ -818,7 +820,7 @@ dialog label {
   text-align: left;
 }
 .empty-state h3 {
-  font-size: 1.15rem;
+  font-size: var(--text-title);
 }
 .table-scroll {
   overflow-x: auto;
@@ -865,7 +867,7 @@ small {
   margin-top: auto;
 }
 .settings-heading {
-  font-size: 1.0625rem;
+  font-size: var(--text-title);
   font-weight: var(--weight-semibold);
   letter-spacing: -0.01em;
   margin: var(--space-4) 0.6rem 0;
@@ -1207,7 +1209,7 @@ dialog input[type="file"] {
   th,
   td {
     padding-right: 0.5rem;
-    font-size: 0.85rem;
+    font-size: var(--text-label);
   }
   .row {
     flex-wrap: wrap;
@@ -1239,7 +1241,7 @@ dialog input[type="file"] {
 button.primary,
 button.play-action {
   background: var(--color-primary);
-  box-shadow: var(--shadow-control);
+  box-shadow: none;
   border-color: transparent;
   color: var(--color-on-primary);
   font-weight: var(--weight-semibold);
@@ -1254,9 +1256,43 @@ button.play-action:active:not(:disabled) {
   background: var(--color-primary-pressed);
   border-color: transparent;
 }
-button.secondary {
+button.secondary,
+button.quiet {
   background: transparent;
   box-shadow: none;
+}
+button.quiet {
+  border-color: transparent;
+}
+button.danger {
+  color: var(--color-danger);
+}
+button.danger.primary {
+  background: var(--color-danger);
+  color: var(--color-on-primary);
+}
+/* A button inside a row, cell or card header: one step smaller than the page's own actions. */
+button.small,
+td > button,
+.cell-actions button {
+  --control-height: var(--control-height-compact);
+  min-height: var(--control-height);
+  padding-block: 0;
+  padding-inline: var(--space-3);
+  font-size: var(--text-label);
+}
+/* Row actions sit side by side on one line, never stacked at random widths. */
+.cell-actions,
+td:has(> button) {
+  white-space: nowrap;
+}
+.cell-actions {
+  display: inline-flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+td > button + button {
+  margin-inline-start: var(--space-2);
 }
 .empty-state p,
 .game-launch p,
@@ -1270,7 +1306,7 @@ button.secondary {
   box-shadow: var(--shadow-raised);
 }
 .sign-in-panel h2 {
-  font-size: 1.5rem;
+  font-size: var(--text-heading);
   margin-bottom: 0.5rem;
 }
 .sign-in-intro {
@@ -1294,7 +1330,7 @@ button.secondary {
 }
 .placeholder-system {
   color: var(--color-artwork-text-muted);
-  font-size: 0.85rem;
+  font-size: var(--text-label);
 }
 .placeholder-title {
   font-size: clamp(1.1rem, 2vw, 1.4rem);
@@ -1331,7 +1367,7 @@ button.secondary {
   font-size: var(--text-small);
 }
 .game-card .placeholder-title {
-  font-size: 1rem;
+  font-size: var(--text-body);
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 5;
@@ -1380,7 +1416,7 @@ button.secondary {
 .collection-loading {
   padding: 1.5rem;
   background: var(--panel);
-  border-radius: 0.65rem;
+  border-radius: var(--radius-control);
 }
 .welcome-steps p {
   margin: 0.25rem 0 0;
@@ -1649,7 +1685,7 @@ section.library-home {
   padding-left: var(--space-1);
 }
 .library-choice strong {
-  font-size: 1.0625rem;
+  font-size: var(--text-title);
   font-weight: var(--weight-semibold);
   letter-spacing: -0.015em;
   line-height: 1.25;
@@ -1704,12 +1740,12 @@ section.library-home {
 .add-games-option {
   padding: 1.1rem;
   border: var(--border-width) solid var(--line);
-  border-radius: 0.65rem;
+  border-radius: var(--radius-control);
   background: var(--color-surface-muted);
 }
 .add-games-option h3,
 .add-games-option h2 {
-  font-size: 1.1rem;
+  font-size: var(--text-title);
   margin: 0 0 0.4rem;
 }
 @media (max-width: 760px) {
@@ -1766,14 +1802,14 @@ section.library-home {
     display: block;
     padding: 0;
     border: 0;
-    font-size: 0.95rem;
+    font-size: var(--text-body);
   }
   .game-files .file-name,
   .game-files td[data-label="Actions"] {
     grid-column: 1 / -1;
   }
   .game-files .file-name {
-    font-size: 1rem;
+    font-size: var(--text-title);
     font-weight: var(--weight-semibold);
   }
   .game-files td[data-label="Type"],
@@ -1893,6 +1929,7 @@ section.library-home {
 
 /* Opt-in mouse density; hybrid devices with any touch input keep generous targets. */
 @media (min-width: 761px) and (pointer: fine) and (hover: hover) and (not (any-pointer: coarse)) {
+  :root,
   .compact-controls,
   .application-content,
   .collection-toolbar,
@@ -1900,7 +1937,8 @@ section.library-home {
   .category-tabs,
   .view-switch {
     --control-height: var(--control-height-desktop);
-    --control-padding-block: 0.35rem;
+    --control-padding-block: 0.3rem;
+    --control-padding-inline: var(--space-3);
     --control-font-size: var(--text-label);
   }
   .library-tools summary {
@@ -2508,26 +2546,31 @@ details[open] > summary::before {
 }
 .scan-totals dd {
   margin: 0;
-  font-size: 1.5rem;
+  font-size: var(--text-heading);
   font-weight: var(--weight-semibold);
   font-variant-numeric: tabular-nums;
 }
 .scan-folders td {
-  vertical-align: top;
+  vertical-align: middle;
 }
-.scan-folders td:nth-child(n + 2):nth-child(-n + 4),
-.scan-folders th:nth-child(n + 2):nth-child(-n + 4) {
+.scan-folders .numeric {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
-.scan-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: var(--space-2);
+.scan-folder {
+  max-width: 16rem;
 }
-.scan-actions button {
+.scan-folder strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
+}
+.scan-status {
+  min-width: 13rem;
+}
+.scan-status small {
+  margin-top: var(--space-1);
 }
 /* A phone reads each folder as a short card instead of a squeezed table. */
 @media (max-width: 760px) {
@@ -2559,8 +2602,15 @@ details[open] > summary::before {
     content: attr(data-label) " ";
     color: var(--ink-dim);
   }
-  .scan-actions {
+  .scan-folders td[data-label] .meter {
+    display: inline-grid;
+    min-width: 4rem;
+  }
+  .scan-folders .row-actions {
     justify-content: flex-start;
+  }
+  .scan-folder {
+    max-width: none;
   }
 }
 
@@ -2794,4 +2844,99 @@ details[open] > summary::before {
   padding-left: var(--space-4);
   font-size: var(--text-small);
   overflow-wrap: anywhere;
+}
+
+/* Shared row pieces: a status pill, a coverage meter and the More menu. */
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0.125rem var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-muted);
+  color: var(--color-text-muted);
+  font-size: var(--text-small);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+.status-pill::before {
+  content: "";
+  width: 0.4rem;
+  height: 0.4rem;
+  border-radius: 50%;
+  background: currentColor;
+}
+.status-pill.active {
+  color: var(--color-accent);
+}
+.status-pill.attention {
+  color: var(--color-warning);
+}
+.status-pill.positive {
+  color: var(--color-success);
+}
+.status-pill.danger {
+  color: var(--color-danger);
+}
+.meter {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 5.5rem;
+  font-size: var(--text-label);
+  font-variant-numeric: tabular-nums;
+}
+.meter-track {
+  height: 0.25rem;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-muted);
+  overflow: hidden;
+}
+.meter-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--color-accent);
+}
+.row-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--space-2);
+  white-space: nowrap;
+}
+.action-menu-trigger .icon {
+  width: 1.1rem;
+  height: 1.1rem;
+}
+.action-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  min-width: 13rem;
+  max-width: min(20rem, calc(100vw - 1rem));
+  padding: var(--space-1);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  color: var(--color-text);
+  box-shadow: var(--shadow-popover);
+}
+.action-menu button {
+  display: grid;
+  width: 100%;
+  min-height: var(--control-height);
+  padding: var(--space-2) var(--space-3);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  text-align: start;
+  font-size: var(--text-label);
+}
+.action-menu button:hover:not(:disabled),
+.action-menu button:focus-visible {
+  background: var(--color-hover);
+}
+.action-menu small {
+  color: var(--color-text-muted);
+  font-size: var(--text-small);
+  font-weight: normal;
 }
