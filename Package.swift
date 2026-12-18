@@ -6,7 +6,7 @@ import PackageDescription
 // `main` always builds from source. The release workflow fills this in on the tagged
 // commit only, so it stays `nil` on every branch.
 // Set PV_BUILD_FROM_SOURCE=1 to build a tagged version from source instead.
-let binaryRelease: (version: String, checksums: [String: String])? = nil
+let binaryRelease: (version: String, checksums: [String: String])? = ("0.1.11", ["EmulatorContentClient": "2d2f3a3f4e40a78db8a5092af248259077f3e8ba2d9ce113d0ef935bc9dc1a62", "RomMClient": "f95669c9fcd733a8a02254db3beb206737a3a4ada392ea88c2498c76d936d557"])
 
 let environment = ProcessInfo.processInfo.environment
 let buildFromSource = binaryRelease == nil || environment["PV_BUILD_FROM_SOURCE"] != nil
