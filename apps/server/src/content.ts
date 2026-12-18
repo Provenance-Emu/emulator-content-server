@@ -1,4 +1,4 @@
-import { stat } from 'node:fs/promises';
+import { type FileHandle, open, stat } from 'node:fs/promises';
 import { relative } from 'node:path';
 import type { CatalogDatabase } from '@ecs/database';
 import { type Actor, DomainError } from '@ecs/domain';
@@ -21,7 +21,7 @@ import {
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { ServerContext } from './context.js';
 import { assetDecision, requireActor } from './http.js';
-import { sourceMetadata } from './source-metadata.js';
+import { downloadEtag, sourceMetadata } from './source-metadata.js';
 export async function blobRoot(context: ServerContext, sha256: string): Promise<string> {
   const record = context.catalog.blobRecord(sha256);
   if (!record?.locationId) return context.dataDir;
@@ -135,13 +135,39 @@ export async function sendSourceContent(
     throw new DomainError('source-offline', 503, 'That disk is not connected');
   }
   // The strong tag is what lets a dropped download continue: If-Range never matches a weak one.
+  // Answers without a body need only the file's metadata, so they never open it.
   const { downloadEtag: etag, size } = await sourceMetadata(full, source.id);
   reply.header('accept-ranges', 'bytes');
   reply.header('etag', etag);
   if (etagMatches(headerString(request, 'if-none-match'), etag)) {
     return reply.status(304).send();
   }
-  return sendRange(request, reply, { path: full, offset: 0, size, etag });
+  if (request.method === 'HEAD')
+    return sendRange(request, reply, { path: full, offset: 0, size, etag });
+  // The body, its size and the tag If-Range is checked against all come from one open file, so a
+  // file replaced at this path meanwhile can never be spliced into a resumed download.
+  let handle: FileHandle;
+  try {
+    handle = await open(full, 'r');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT')
+      throw new DomainError('not-found', 404, 'Source file not found');
+    throw error;
+  }
+  let opened: { size: number; etag: string };
+  try {
+    const info = await handle.stat({ bigint: true });
+    if (!info.isFile()) throw new DomainError('not-found', 404, 'Source file not found');
+    opened = {
+      size: Number(info.size),
+      etag: downloadEtag(source.id, info.size, info.mtimeNs),
+    };
+  } catch (error) {
+    await handle.close();
+    throw error;
+  }
+  reply.header('etag', opened.etag);
+  return sendRange(request, reply, { path: full, offset: 0, ...opened, handle });
 }
 
 /**
@@ -202,11 +228,50 @@ export async function sendContent(
   });
 }
 
+/**
+ * Sends the bytes, or the asked-for range of them. With `handle`, the bytes come from that open
+ * file rather than `path`, and this closes it on every outcome: the stream closes it when it ends,
+ * fails or the client goes away.
+ */
 export async function sendRange(
   request: FastifyRequest,
   reply: FastifyReply,
-  source: { path: string; offset: number; size: number; etag: string; keep?: boolean },
+  source: {
+    path: string;
+    offset: number;
+    size: number;
+    etag: string;
+    keep?: boolean;
+    handle?: FileHandle;
+  },
 ): Promise<FastifyReply> {
+  const { handle } = source;
+  let streaming = false;
+  try {
+    const body = rangeBody(request, reply, source);
+    if (!body) return reply;
+    if (!handle) {
+      const reader = new FileContentReader(source.path, source.offset + source.size);
+      return reply.send(reader.openRange(source.offset + body.start, source.offset + body.end));
+    }
+    const stream = handle.createReadStream({
+      start: source.offset + body.start,
+      end: source.offset + body.end,
+      highWaterMark: 1024 * 1024,
+    });
+    streaming = true;
+    return reply.send(stream);
+  } finally {
+    if (handle && !streaming) await handle.close();
+  }
+}
+
+/** Sets the status and headers. Returns the byte range to send, or nothing when the answer is sent. */
+function rangeBody(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  source: { size: number; etag: string; keep?: boolean },
+): { start: number; end: number } | undefined {
   const { size } = source;
   const rangeHeader = headerString(request, 'range');
   let status = 200;
@@ -218,7 +283,8 @@ export async function sendRange(
       throw new DomainError('invalid-range', 400, 'Only one byte range is supported');
     }
     if (parsed.type === 'unsatisfiable') {
-      return reply.status(416).header('content-range', `bytes */${size}`).send();
+      reply.status(416).header('content-range', `bytes */${size}`).send();
+      return undefined;
     }
     status = 206;
     start = parsed.start;
@@ -229,9 +295,12 @@ export async function sendRange(
   const length = size === 0 ? 0 : end - start + 1;
   reply.header('content-type', 'application/octet-stream');
   reply.header('content-length', String(length));
-  if (request.method === 'HEAD' || length === 0) return reply.status(status).send();
-  const reader = new FileContentReader(source.path, source.offset + size);
-  return reply.status(status).send(reader.openRange(source.offset + start, source.offset + end));
+  reply.status(status);
+  if (request.method === 'HEAD' || length === 0) {
+    reply.send();
+    return undefined;
+  }
+  return { start, end };
 }
 
 function headerString(request: FastifyRequest, name: string): string | undefined {

@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdir, utimes, writeFile } from 'node:fs/promises';
+import { type EventEmitter, once } from 'node:events';
+import { mkdir, mkdtemp, open, rename, rm, utimes, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import Fastify from 'fastify';
+import { sendRange } from '../src/content.js';
 import { libraryFixture } from './library-fixture.js';
 
 test('a dropped game download continues from where it stopped', async () => {
@@ -65,5 +69,61 @@ test('a dropped game download continues from where it stopped', async () => {
     assert.equal(unsafe.statusCode, 200);
   } finally {
     await f.dispose();
+  }
+});
+
+test('a download is read from the file it was validated against, even if the path is replaced', async () => {
+  const base = await mkdtemp(join(tmpdir(), 'ecs-resume-'));
+  const app = Fastify();
+  const closed: Promise<unknown>[] = [];
+  try {
+    const file = join(base, 'Generated.iso');
+    const original = Buffer.from(Array.from({ length: 4096 }, (_, i) => i % 251));
+    await writeFile(file, original);
+    app.route({
+      method: ['GET', 'HEAD'],
+      url: '/content',
+      handler: async (request, reply) => {
+        const handle = await open(file, 'r');
+        // A FileHandle emits 'close', though its type does not say it is an emitter.
+        closed.push(once(handle as unknown as EventEmitter, 'close'));
+        const info = await handle.stat();
+        // Another program swaps in a different file of the same size after the open.
+        const swap = join(base, 'swap.iso');
+        await writeFile(swap, Buffer.alloc(4096, 9));
+        await rename(swap, file);
+        return sendRange(request, reply, {
+          path: file,
+          offset: 0,
+          size: info.size,
+          etag: '"opened"',
+          handle,
+        });
+      },
+    });
+    const resumed = await app.inject({
+      url: '/content',
+      headers: { range: 'bytes=1000-', 'if-range': '"opened"' },
+    });
+    assert.equal(resumed.statusCode, 206);
+    assert.deepEqual(resumed.rawPayload, original.subarray(1000));
+    await writeFile(file, original);
+    const whole = await app.inject({ url: '/content' });
+    assert.deepEqual(whole.rawPayload, original);
+
+    // Answers without a body close the file too.
+    await writeFile(file, original);
+    assert.equal((await app.inject({ method: 'HEAD', url: '/content' })).statusCode, 200);
+    await writeFile(file, original);
+    const beyond = await app.inject({ url: '/content', headers: { range: 'bytes=9000-' } });
+    assert.equal(beyond.statusCode, 416);
+    await writeFile(file, original);
+    const many = await app.inject({ url: '/content', headers: { range: 'bytes=0-1,4-5' } });
+    assert.equal(many.statusCode >= 400, true);
+    assert.equal(closed.length, 5);
+    await Promise.all(closed);
+  } finally {
+    await app.close();
+    await rm(base, { recursive: true, force: true });
   }
 });
