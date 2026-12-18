@@ -450,8 +450,10 @@ test('automatic Copy needs preview opt-in, runs on saves, and can be disabled fr
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('button', { name: 'Open Scans & details', exact: true }).click();
   await page.getByRole('button', { name: 'More actions for External folder', exact: true }).click();
-  await page.getByRole('menuitem', { name: /^Organization/ }).click();
-  const policy = page.getByRole('dialog', { name: 'Automatic organization', exact: true });
+  await page.getByRole('menuitem', { name: /^Folder settings/ }).click();
+  const policy = page
+    .getByRole('dialog', { name: /^Folder settings/ })
+    .getByRole('region', { name: 'Automatic organization', exact: true });
   await expect(policy.getByRole('status')).toHaveText(
     'Automatic copy to Automatic destination is on.',
   );
@@ -533,8 +535,10 @@ test('automatic Move waits for local artwork review and preserves the game and b
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('button', { name: 'Open Scans & details', exact: true }).click();
   await page.getByRole('button', { name: 'More actions for External folder', exact: true }).click();
-  await page.getByRole('menuitem', { name: /^Organization/ }).click();
-  const policy = page.getByRole('dialog', { name: 'Automatic organization', exact: true });
+  await page.getByRole('menuitem', { name: /^Folder settings/ }).click();
+  const policy = page
+    .getByRole('dialog', { name: /^Folder settings/ })
+    .getByRole('region', { name: 'Automatic organization', exact: true });
   await policy
     .getByRole('button', { name: 'Turn off automatic organization', exact: true })
     .click();

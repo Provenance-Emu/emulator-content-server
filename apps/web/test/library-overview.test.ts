@@ -13,7 +13,9 @@ import {
   missingCount,
   overviewTotals,
   reviewLookupId,
+  runningLookup,
   stoppedLookupId,
+  unavailableText,
 } from '../src/lib/library-overview.js';
 
 const folder = (patch: Partial<LibraryOverviewFolder> = {}): LibraryOverviewFolder => ({
@@ -248,6 +250,35 @@ test('app container folder names read as their app', () => {
   assert.equal(folderName('iCloud~org~provenance-emu~provenance'), 'iCloud › provenance');
   assert.equal(folderName('ROMS (Drobo)'), 'ROMS (Drobo)');
   assert.equal(folderName('a~b'), 'a~b');
+});
+
+test('a queued lookup says how many games it covers and what it waits for', () => {
+  const queued = folder({
+    rootId: 'b',
+    automatic: { state: 'queued', jobState: 'queued', processed: 0, total: 54 },
+  });
+  const busy = folder({
+    rootId: 'a',
+    label: '/Volumes/Drobo/ROMs',
+    automatic: { state: 'queued', jobState: 'running', processed: 3, total: 9 },
+  });
+  assert.equal(automaticText(true, queued), 'Lookup queued for 54 games.');
+  assert.equal(runningLookup([busy, queued], 'b')?.rootId, 'a');
+  assert.equal(runningLookup([busy, queued], 'a'), undefined);
+  assert.equal(
+    automaticText(true, queued, 'ROMs'),
+    'Lookup queued for 54 games. Starts after ROMs finishes.',
+  );
+  // A folder waiting for its next lookup still holds the last one's total, which isn't news.
+  const waiting = folder({
+    automatic: { state: 'waiting', jobState: 'completed', processed: 54, total: 54 },
+  });
+  assert.equal(automaticText(true, waiting), 'Lookup queued.');
+});
+
+test('unavailable games point to the fix for an offline drive or undownloaded files', () => {
+  assert.match(unavailableText(54, false), /^54 games are on a drive that's offline\. Connect it/);
+  assert.match(unavailableText(1, true), /^1 game is offline or not downloaded yet/);
 });
 
 test('a folder name is never empty', () => {

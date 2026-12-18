@@ -4,6 +4,7 @@
   import type { ServerContext } from '../lib/application';
   import { STALL_MS, createStatusBar, reviewRequest } from '../lib/status-bar';
   import Icon from './Icon.svelte';
+  import Switch from './Switch.svelte';
 
   let {
     context,
@@ -131,10 +132,7 @@
             {/each}
           </div>
         {/if}
-        <label class="status-bar-check">
-          <input type="checkbox" checked={$bar.autoResume} onchange={(event) => bar.setAutoResume(event.currentTarget.checked)} />
-          Restart paused runs on their own while this page is open
-        </label>
+        <Switch checked={$bar.autoResume} label="Restart paused runs automatically" detail="Only while this page is open." onchange={(value) => bar.setAutoResume(value)} />
         {#if $bar.resumed.length}<p class="dim">Restarted {$bar.resumed.length} paused {$bar.resumed.length === 1 ? 'run' : 'runs'} on its own.</p>{/if}
         <div class="status-bar-group">
           <h2>Drives</h2>
@@ -218,7 +216,6 @@
   .status-bar-item > span:first-child { display: grid; min-width: 0; }
   .status-bar-item progress { width: 8rem; height: 0.375rem; }
   .status-bar-item button { min-height: var(--control-height-compact); }
-  .status-bar-check { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-label); }
   .status-bar-footer { display: flex; justify-content: flex-end; }
   @media (max-width: 40rem) {
     .status-bar-item { grid-template-columns: minmax(0, 1fr) auto; }

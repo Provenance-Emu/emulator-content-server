@@ -20,9 +20,16 @@ test('Scans & details exposes folder policies, scan history and cleanup review',
   await page.getByRole('button', { name: 'Scans & details', exact: true }).click();
   const watch = page.getByRole('button', { name: 'More actions for Cleanup games', exact: true });
   await watch.click();
-  await page.getByRole('menuitem', { name: /^Watch for changes/ }).click();
-  const watchDialog = page.getByRole('dialog', { name: 'Folder watching', exact: true });
-  await expect(watchDialog.getByRole('status')).toHaveText('Folder watching is off.');
+  await page.getByRole('menuitem', { name: /^Folder settings/ }).click();
+  const settings = page.getByRole('dialog', { name: /^Folder settings/ });
+  await expect(
+    settings.getByRole('region', { name: 'Watch for changes', exact: true }).getByRole('status'),
+  ).toHaveText('Folder watching is off.');
+  await expect(
+    settings
+      .getByRole('region', { name: 'Automatic organization', exact: true })
+      .getByRole('status'),
+  ).toContainText('Automatic organization is off');
   await page.keyboard.press('Escape');
   await expect(watch).toBeFocused();
 
@@ -40,12 +47,6 @@ test('Scans & details exposes folder policies, scan history and cleanup review',
   await page.evaluate(() => window.dispatchEvent(new Event('scroll')));
   await expect(menu).toBeHidden();
   await expect(watch).toBeFocused();
-
-  await page.getByRole('button', { name: 'More actions for Cleanup games', exact: true }).click();
-  await page.getByRole('menuitem', { name: /^Organization/ }).click();
-  const organization = page.getByRole('dialog', { name: 'Automatic organization', exact: true });
-  await expect(organization.getByRole('status')).toContainText('Automatic organization is off');
-  await page.keyboard.press('Escape');
 
   await page
     .getByRole('button', { name: 'Review stopped lookup in Cleanup games', exact: true })

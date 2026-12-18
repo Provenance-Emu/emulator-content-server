@@ -24,7 +24,11 @@ export function missingCount(folder: LibraryOverviewFolder): number {
 }
 
 /** One plain sentence for what the server did on its own, so a quiet folder is never ambiguous. */
-export function automaticText(enabled: boolean, folder: LibraryOverviewFolder): string {
+export function automaticText(
+  enabled: boolean,
+  folder: LibraryOverviewFolder,
+  runningIn?: string,
+): string {
   if (!folder.games) return 'No indexed games yet.';
   if (!enabled) return 'Automatic lookup is off.';
   const missing = missingCount(folder);
@@ -35,7 +39,16 @@ export function automaticText(enabled: boolean, folder: LibraryOverviewFolder): 
     return `Looking up details and covers · ${processed} of ${total} checked.`;
   if (jobState === 'interrupted' || jobState === 'failed')
     return 'Lookup stopped. Open activity to see what happened.';
-  if (jobState === 'queued' || state === 'waiting') return 'Lookup queued.';
+  if (jobState === 'queued' || state === 'waiting') {
+    // A waiting folder still holds its previous lookup's total, so only a queued job's is shown.
+    const games =
+      jobState === 'queued' && total
+        ? ` for ${total.toLocaleString()} ${total === 1 ? 'game' : 'games'}`
+        : '';
+    return runningIn
+      ? `Lookup queued${games}. Starts after ${runningIn} finishes.`
+      : `Lookup queued${games}.`;
+  }
   if (typeof providerFailures === 'number' && providerFailures > 0)
     return `Catalog lookups failed for ${providerFailures.toLocaleString()} games in the last batch.`;
   if (typeof failed === 'number' && failed > 0)
@@ -201,4 +214,22 @@ export function folderNames(labels: readonly string[]): string[] {
   }
   for (const index of colliding()) names[index] = labels[index] ?? '';
   return names;
+}
+
+/** The folder whose lookup is running now, so a queued folder can say what it waits for. */
+export function runningLookup(
+  folders: LibraryOverviewFolder[],
+  except: string,
+): LibraryOverviewFolder | undefined {
+  return folders.find(
+    (folder) => folder.rootId !== except && folder.automatic.jobState === 'running',
+  );
+}
+
+/** What the person can do about games that can't be read right now. */
+export function unavailableText(count: number, online: boolean | null | undefined): string {
+  const games = `${count.toLocaleString()} ${count === 1 ? 'game is' : 'games are'}`;
+  return online === false
+    ? `${games} on a drive that's offline. Connect it, then check files again.`
+    : `${games} offline or not downloaded yet (for example, in iCloud). Download them, then check files again.`;
 }
