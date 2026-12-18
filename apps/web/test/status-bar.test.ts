@@ -112,6 +112,40 @@ test('a drive is offline only when every folder on it is', () => {
   );
 });
 
+test('every paused run is restarted, one after another', async () => {
+  let jobs = [
+    job({ id: 'one', scope: { rootId: 'r1' }, state: 'interrupted' }),
+    job({ id: 'two', scope: { rootId: 'r2' }, state: 'interrupted' }),
+  ];
+  const calls: string[] = [];
+  const bar = createStatusBar(
+    {
+      async libraryJobs() {
+        return { jobs, nextCursor: null };
+      },
+      async rootSummaries() {
+        return { items: [] };
+      },
+      async resumeLibraryJob(id: string) {
+        calls.push(id);
+        jobs = jobs.map((j) =>
+          j.id === id ? job({ ...j, state: 'running', updatedAt: new Date().toISOString() }) : j,
+        );
+        return { job: jobs.find((j) => j.id === id) as LibraryJob };
+      },
+      async cancelLibraryJob() {
+        throw new Error('not stuck');
+      },
+    } as never,
+    { storage: { getItem: () => null, setItem: () => undefined } },
+  );
+  await bar.refresh();
+  for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(calls.sort(), ['one', 'two']);
+  assert.deepEqual([...get(bar).resumed].sort(), ['one', 'two']);
+  bar.stop();
+});
+
 test('the bar warns when a drive drops off and restarts a paused run once', async () => {
   let roots = [root('a', '/Volumes/Drobo/ROMs', true)];
   let jobs = [job({ id: 'p', state: 'interrupted' })];

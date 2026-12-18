@@ -162,12 +162,15 @@ export function createStatusBar(
         ...[...offline].filter((name) => wasOnline.has(name) && !state.lost.includes(name)),
       ];
       update({ summary, lost, failure: null });
-      if (state.autoResume) {
-        for (const job of summary.stalled) {
-          if (job.state === 'interrupted' && !tried.has(job.id)) {
-            tried.add(job.id);
-            void resume(job, true);
-          }
+      // One restart at a time: resume() refuses while busy, and it loads again when done, which
+      // starts the next paused run. A run counts as tried only once a restart has begun.
+      if (state.autoResume && !state.busy) {
+        const next = summary.stalled.find(
+          (job) => job.state === 'interrupted' && !tried.has(job.id),
+        );
+        if (next) {
+          tried.add(next.id);
+          void resume(next, true);
         }
       }
     } catch (error) {
