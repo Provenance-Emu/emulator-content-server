@@ -9,6 +9,9 @@
   let policy = $state<FolderWatchPolicy | null>(null);
   let busy = $state(true);
   let failure = $state<string | null>(null);
+  /** The setting being saved. The switch shows it until the save ends, then the saved policy again,
+   *  so a failed save puts the switch back where the policy is. */
+  let proposed = $state<boolean | null>(null);
   let disposed = false;
   let revision = 0;
   const descriptions: Record<FolderWatchPolicy['state'], string> = {
@@ -26,17 +29,17 @@
   }
   async function load() {
     const current = ++revision;
-    busy = true; failure = null;
+    busy = true; failure = null; proposed = null;
     try { const value = await client.folderWatchPolicy(root.id); if (!disposed && current === revision) policy = value; }
     catch (error) { if (!disposed && current === revision) reject(error); }
     finally { if (!disposed && current === revision) busy = false; }
   }
   async function setEnabled(enabled: boolean) {
     const current = ++revision;
-    busy = true; failure = null;
+    busy = true; failure = null; proposed = enabled;
     try { const value = await client.setFolderWatchPolicy(root.id, { enabled }); if (!disposed && current === revision) policy = value; }
     catch (error) { if (!disposed && current === revision) reject(error); }
-    finally { if (!disposed && current === revision) busy = false; }
+    finally { if (!disposed && current === revision) { busy = false; proposed = null; } }
   }
   onMount(() => { void load(); });
   onDestroy(() => { disposed = true; revision++; });
@@ -45,7 +48,7 @@
 <p class="dim">The server notices files you add, change or move in this folder and updates the library on its own. It also rechecks now and then in case it missed something.</p>
 {#if policy}
   <Switch
-    checked={policy.enabled}
+    checked={proposed ?? policy.enabled}
     disabled={busy}
     label="Watch this folder for changes"
     onchange={(enabled) => void setEnabled(enabled)}
