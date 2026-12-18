@@ -72,9 +72,7 @@ export function choices(result: Pick<SourceMatches, 'candidates'>, limit = 9): R
       system: null,
     });
   }
-  // The best choice takes the best cover when no cover names it.
-  const first = out[0];
-  if (first && !first.cover && out.length === 1) first.cover = covers[0] ?? null;
+  // A cover is only paired with the title it names, so accepting never saves another game's art.
   return out;
 }
 
@@ -88,12 +86,14 @@ function yearOf(metadata: Record<string, unknown>): string | null {
 }
 
 /**
- * Sure enough to accept in bulk: the best choice was matched by checksum or a local catalog,
- * and no other title was matched as strongly.
+ * Sure enough to accept in bulk: the best choice and its cover were matched by checksum or a
+ * local catalog, and no other title was matched as strongly.
  */
 export function highConfidence(list: ReviewChoice[]): boolean {
   const [best, next] = list;
   if (!best || best.confidence === 'name') return false;
+  // The cover is saved with the details, so a cover matched only by name needs a person too.
+  if (best.cover && best.cover.confidence === 'name') return false;
   return (
     !next ||
     rank({ confidence: next.confidence } as MatchingCandidate) >
@@ -173,6 +173,8 @@ interface Action {
   rowIds: string[];
   /** Per source: the slots this action saved, so undo can remove them. */
   saved: { sourceId: string; slots: string[] }[];
+  /** Sources this action will mark reviewed, so undo can take the marks back. */
+  reviewed?: string[];
 }
 
 export interface FastReviewState {
@@ -208,7 +210,9 @@ export function createFastReview(
   const queue: LibraryJobItem[] = [];
   const queued = new Set<string>();
   let running = 0;
-  const LANES = 3;
+  /** The server runs at most two matching requests at once and refuses a third. */
+  const LANES = 2;
+  const BUSY_TRIES = 4;
   /** Reviewed marks waiting for the next action, so the last action can still be undone. */
   let pendingReviewed: string[] = [];
 
@@ -216,12 +220,29 @@ export function createFastReview(
     update({ loaded: { ...state.loaded, [id]: value } });
   }
 
+  /** Asks for suggestions, waiting and asking again while matching is busy elsewhere. */
+  async function suggestions(item: LibraryJobItem, signal?: AbortSignal) {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await client.sourceMatches(
+          item.sourceId,
+          { ...options(item), autoSave: false },
+          signal,
+        );
+      } catch (error) {
+        const { status, retryAfterMs } = error as { status?: number; retryAfterMs?: number };
+        if (status !== 429 || attempt >= BUSY_TRIES || signal?.aborted) throw error;
+        await pause(Math.min(retryAfterMs ?? 500 * 2 ** (attempt - 1), 5_000), signal);
+      }
+    }
+  }
+
   async function load(item: LibraryJobItem) {
     const id = item.sourceId;
     setLoaded(id, { status: 'loading', choices: [] });
     try {
       const [result, selections] = await Promise.all([
-        client.sourceMatches(id, { ...options(item), autoSave: false }, lifetime.signal),
+        suggestions(item, lifetime.signal),
         client.sourceSelections(id, lifetime.signal),
       ]);
       const list = choices(result);
@@ -280,34 +301,53 @@ export function createFastReview(
   async function flushReviewed() {
     const ids = pendingReviewed;
     pendingReviewed = [];
+    const failed: string[] = [];
     for (const id of ids) {
       try {
         await client.reviewLibraryJobItem(jobId, id);
       } catch {
-        // The job list still shows it; the owner can mark it from there.
+        failed.push(id);
       }
     }
-    if (ids.length) hooks.changed?.();
+    if (failed.length) {
+      // Kept for the next try, so a game whose match was saved doesn't stay waiting for review.
+      pendingReviewed = [...failed, ...pendingReviewed];
+      update({
+        failure: `Couldn't mark ${failed.length === 1 ? 'a game' : `${failed.length} games`} as reviewed. I'll try again with your next choice.`,
+      });
+    }
+    if (ids.length > failed.length) hooks.changed?.();
   }
 
-  /** Saves one candidate, finding it again by title when the suggestions have expired. */
+  /**
+   * Saves one candidate, finding it again by title when the suggestions have expired. When the
+   * game changed meanwhile and its slot is now filled, nothing is saved and `saved` is false.
+   */
   async function saveOne(
     item: LibraryJobItem,
     candidate: MatchingCandidate,
     revision: number,
-  ): Promise<SourceMatchSelections> {
+  ): Promise<{ selections: SourceMatchSelections; saved: boolean }> {
     const loaded = state.loaded[item.sourceId];
     const requestId = loaded?.result?.requestId ?? '';
     try {
-      return await client.saveSourceMatch(item.sourceId, requestId, candidate.id, revision);
+      const selections = await client.saveSourceMatch(
+        item.sourceId,
+        requestId,
+        candidate.id,
+        revision,
+      );
+      return { selections, saved: true };
     } catch (error) {
       const status = (error as { status?: number }).status;
       if (status !== 404 && status !== 409 && status !== 410) throw error;
-      const result = await client.sourceMatches(item.sourceId, {
-        ...options(item),
-        autoSave: false,
-      });
+      const result = await suggestions(item);
       const selections = await client.sourceSelections(item.sourceId);
+      const slot = matchSlot(candidate);
+      if (selections.matches.some((m) => matchSlot(m) === slot)) {
+        setLoaded(item.sourceId, { status: 'ready', result, selections, choices: choices(result) });
+        return { selections, saved: false };
+      }
       const again = result.candidates.find(
         (c) =>
           c.kind === candidate.kind &&
@@ -317,7 +357,13 @@ export function createFastReview(
       );
       if (!again) throw error;
       setLoaded(item.sourceId, { status: 'ready', result, selections, choices: choices(result) });
-      return client.saveSourceMatch(item.sourceId, result.requestId, again.id, selections.revision);
+      const next = await client.saveSourceMatch(
+        item.sourceId,
+        result.requestId,
+        again.id,
+        selections.revision,
+      );
+      return { selections: next, saved: true };
     }
   }
 
@@ -328,10 +374,15 @@ export function createFastReview(
     return list.find((choice) => titleKey(choice.title) === titleKey(title)) ?? null;
   }
 
-  /** Saves one row's choice into its empty slots and returns what it saved. */
+  /**
+   * Saves one row's choice into each part's empty slots, recording what it saved. Returns the
+   * parts that were settled; a part whose suggestions haven't loaded, or don't include the
+   * chosen title, is left out so it stays waiting for review.
+   */
   async function acceptRow(row: ReviewRow, index: number, saved: Action['saved']) {
     const main = state.loaded[row.items[0]?.sourceId ?? '']?.choices[index];
     const title = main?.title ?? null;
+    const settled: string[] = [];
     for (const item of row.items) {
       const choice = choiceFor(item, title);
       const loaded = state.loaded[item.sourceId];
@@ -342,47 +393,62 @@ export function createFastReview(
       saved.push(entry);
       for (const candidate of [choice.metadata, choice.cover]) {
         if (!candidate || taken.has(matchSlot(candidate))) continue;
-        selections = await saveOne(item, candidate, selections.revision);
-        entry.slots.push(matchSlot(candidate));
+        const outcome = await saveOne(item, candidate, selections.revision);
+        selections = outcome.selections;
+        if (outcome.saved) entry.slots.push(matchSlot(candidate));
         setLoaded(item.sourceId, { ...(state.loaded[item.sourceId] as Loaded), selections });
       }
+      settled.push(item.sourceId);
     }
+    return settled;
   }
 
   /**
    * Accepts rows in order, each with its chosen title (the best one unless an index is given).
    * The whole batch is one action, so undo takes all of it back.
    */
-  async function acceptMany(rows: { row: ReviewRow; index?: number }[]) {
-    if (state.busy || !rows.length) return;
+  function acceptMany(rows: { row: ReviewRow; index?: number }[]) {
+    if (state.busy || !rows.length) return Promise.resolve();
+    return track(acceptRows(rows));
+  }
+
+  async function acceptRows(rows: { row: ReviewRow; index?: number }[]) {
     update({ busy: rows[0]?.row.id ?? null, failure: null });
     await flushReviewed();
     const saved: Action['saved'] = [];
+    /** Rows whose parts were all settled, and the rows the action touched. */
     const accepted: string[] = [];
+    const touched: string[] = [];
+    const settled: string[] = [];
+    let leftOver = 0;
     try {
       for (const { row, index = 0 } of rows) {
         update({ busy: row.id });
-        await acceptRow(row, index, saved);
-        accepted.push(row.id);
+        const parts = await acceptRow(row, index, saved);
+        touched.push(row.id);
+        settled.push(...parts);
+        if (parts.length === row.items.length) accepted.push(row.id);
+        else leftOver += row.items.length - parts.length;
       }
     } catch (error) {
       // Take back what the failed row saved; rows before it stay accepted and can be undone.
       const done = new Set(
-        rows.slice(0, accepted.length).flatMap(({ row }) => row.items.map((i) => i.sourceId)),
+        rows.slice(0, touched.length).flatMap(({ row }) => row.items.map((i) => i.sourceId)),
       );
       const partial = saved.filter((entry) => !done.has(entry.sourceId));
       await removeSaved(partial).catch(() => undefined);
       saved.splice(0, saved.length, ...saved.filter((entry) => done.has(entry.sourceId)));
       update({ failure: explain(error) });
     }
-    if (accepted.length) {
-      const ids = new Set(accepted);
-      pendingReviewed = rows
-        .filter(({ row }) => ids.has(row.id))
-        .flatMap(({ row }) => row.items.map((i) => i.sourceId));
+    if (touched.length) {
+      pendingReviewed = [...pendingReviewed, ...settled];
       const done = { ...state.done };
       for (const id of accepted) done[id] = 'accepted';
-      update({ done, last: { kind: 'accept', rowIds: accepted, saved } });
+      update({ done, last: { kind: 'accept', rowIds: touched, saved, reviewed: settled } });
+      if (leftOver)
+        update({
+          failure: `${leftOver === 1 ? 'One disc has' : `${leftOver} discs have`} no suggestion for that title yet, so ${leftOver === 1 ? 'it stays' : 'they stay'} in the list. Open details to finish ${leftOver === 1 ? 'it' : 'them'}.`,
+        });
       hooks.changed?.();
     }
     update({ busy: null });
@@ -394,18 +460,21 @@ export function createFastReview(
 
   async function skip(row: ReviewRow) {
     if (state.busy) return;
-    await flushReviewed();
+    await track(flushReviewed());
     update({
       done: { ...state.done, [row.id]: 'skipped' },
       last: { kind: 'skip', rowIds: [row.id], saved: [] },
     });
   }
 
+  /** Removes the recorded slots, forgetting each one once it's gone so a retry does the rest. */
   async function removeSaved(saved: Action['saved']) {
-    for (const { sourceId, slots } of saved) {
+    for (const entry of saved) {
+      const { sourceId } = entry;
       let selections =
         state.loaded[sourceId]?.selections ?? (await client.sourceSelections(sourceId));
-      for (const slot of slots) {
+      while (entry.slots.length) {
+        const slot = entry.slots[0] as string;
         const [kind, role] = slot.split(':');
         selections = await client.removeSourceMatch(
           sourceId,
@@ -414,9 +483,10 @@ export function createFastReview(
           undefined,
           role,
         );
+        entry.slots.shift();
+        const loaded = state.loaded[sourceId];
+        if (loaded) setLoaded(sourceId, { ...loaded, selections });
       }
-      const loaded = state.loaded[sourceId];
-      if (loaded) setLoaded(sourceId, { ...loaded, selections });
     }
   }
 
@@ -424,10 +494,15 @@ export function createFastReview(
   async function undo() {
     const last = state.last;
     if (!last || state.busy) return;
+    await track(undoLast(last));
+  }
+
+  async function undoLast(last: Action) {
     update({ busy: last.rowIds[0] ?? null, failure: null });
     try {
       if (last.kind === 'accept') {
-        pendingReviewed = [];
+        const taken = new Set(last.reviewed ?? []);
+        pendingReviewed = pendingReviewed.filter((id) => !taken.has(id));
         await removeSaved(last.saved);
         hooks.changed?.();
       }
@@ -441,6 +516,28 @@ export function createFastReview(
     }
   }
 
+  /** The action in progress, so finishing waits for it to add its reviewed marks. */
+  let working: Promise<unknown> = Promise.resolve();
+  function track<T>(promise: Promise<T>) {
+    working = promise.catch(() => undefined);
+    return promise;
+  }
+  let finishing: Promise<void> | null = null;
+  /**
+   * Waits for the action in progress, sends the held reviewed marks and ends undo, since the
+   * marks can't be taken back once sent. Callers at the same moment share one run.
+   */
+  function finish() {
+    finishing ??= (async () => {
+      await working;
+      await flushReviewed();
+      if (state.last) update({ last: null });
+    })().finally(() => {
+      finishing = null;
+    });
+    return finishing;
+  }
+
   return {
     subscribe: store.subscribe,
     preload,
@@ -449,8 +546,8 @@ export function createFastReview(
     acceptMany,
     skip,
     undo,
-    /** Commits the held reviewed marks; call when leaving the review. */
-    finish: flushReviewed,
+    /** Commits the held reviewed marks and ends undo; call when leaving the review. */
+    finish,
     dispose() {
       lifetime.abort();
       void flushReviewed();
@@ -459,3 +556,18 @@ export function createFastReview(
   };
 }
 export type FastReviewController = ReturnType<typeof createFastReview>;
+
+function pause(ms: number, signal?: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    const stop = () => {
+      clearTimeout(timer);
+      reject(signal?.reason ?? new DOMException('Aborted', 'AbortError'));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', stop);
+      resolve();
+    }, ms);
+    if (signal?.aborted) stop();
+    else signal?.addEventListener('abort', stop, { once: true });
+  });
+}
