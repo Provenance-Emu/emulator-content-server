@@ -167,7 +167,8 @@
               {@const root = { id: folder.rootId, label: folder.label, libraryId: folder.libraryId }}
               {@const summary = summaries.find((entry) => entry.root.id === root.id)}
               {@const status = folderStatus(overview.automaticMatching, folder, summary)}
-              {@const lookup = missingCount(folder) > 0}
+              {@const failed = summary?.scanState === 'failed'}
+              {@const lookup = !failed && missingCount(folder) > 0}
               <tr>
                 <td class="scan-folder" title={folder.label}>
                   <strong>{folderName(folder.label)}</strong>
@@ -176,7 +177,9 @@
                 <td class="scan-status">
                   <span class="status-pill {status.tone}">{status.label}</span>
                   <small class="dim">
-                    {#if summary?.lastScanAt && summary.online !== false && summary.scanState !== 'pending'}Files checked {new Date(summary.lastScanAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}. {/if}{automaticText(overview.automaticMatching, folder)}
+                    {#if summary?.online === false}Folder offline.
+                    {:else if summary?.scanState === 'failed'}File check stopped. Check files to retry.
+                    {:else if summary?.lastScanAt && summary.scanState !== 'pending'}Files checked {new Date(summary.lastScanAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}. {/if}{automaticText(overview.automaticMatching, folder)}
                   </small>
                   {#if folder.unavailable}<small class="dim">{count(folder.unavailable)} offline or not downloaded.</small>{/if}
                 </td>
@@ -205,7 +208,7 @@
                         ...(typeof folder.automatic.stoppedJobId === 'string' || lookup
                           ? [{ label: 'Check files', detail: 'Find added, changed and removed games.', disabled: !!busy, onselect: () => void run('scan', folder.rootId) }]
                           : []),
-                        ...(typeof folder.automatic.stoppedJobId === 'string' && lookup
+                        ...((typeof folder.automatic.stoppedJobId === 'string' || failed) && missingCount(folder) > 0
                           ? [{ label: 'Look up details', detail: 'Fetch missing details and covers.', disabled: !!busy, onselect: () => void run('match', folder.rootId) }]
                           : []),
                         ...(typeof folder.automatic.jobId === 'string'
