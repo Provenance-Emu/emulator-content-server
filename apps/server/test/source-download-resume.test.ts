@@ -268,3 +268,63 @@ test('a file edited in place while it is sent breaks the transfer instead of mix
     await rm(base, { recursive: true, force: true });
   }
 });
+
+test('a download whose client goes away closes its file', async () => {
+  const base = await mkdtemp(join(tmpdir(), 'ecs-resume-'));
+  const app = Fastify();
+  try {
+    const file = join(base, 'Generated.iso');
+    // Far more than the socket and stream buffers hold, so the read waits on backpressure.
+    const size = 16 * 1024 * 1024;
+    await writeFile(file, Buffer.alloc(size, 5));
+    const past = new Date(Date.now() - 60_000);
+    await utimes(file, past, past);
+    // As in the tests above, the file is opened before the request, never in the route handler.
+    const handle = await open(file, 'r');
+    const closed = once(handle as unknown as EventEmitter, 'close');
+    const info = await handle.stat({ bigint: true });
+    let prepared: OpenedFile | undefined = { file: handle, size: info.size, mtimeNs: info.mtimeNs };
+    app.get('/content', async (request, reply) => {
+      const current = prepared;
+      prepared = undefined;
+      assert.ok(current);
+      return sendRange(request, reply, {
+        path: file,
+        offset: 0,
+        size: Number(current.size),
+        etag: '"opened"',
+        handle: current,
+      });
+    });
+    const address = await app.listen({ host: '127.0.0.1', port: 0 });
+
+    // The client takes the first bytes, stops reading and hangs up.
+    const received = await new Promise<number>((resolve, reject) => {
+      const request = get(`${address}/content`, (response) => {
+        response.once('data', (chunk: Buffer) => {
+          response.pause();
+          request.destroy();
+          resolve(chunk.length);
+        });
+      });
+      request.on('error', (error) => {
+        if (!request.destroyed) reject(error);
+      });
+    });
+    assert.ok(received > 0 && received < size);
+
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('the file was left open')), 2_000);
+    });
+    try {
+      await Promise.race([closed, late]);
+    } finally {
+      clearTimeout(timer);
+    }
+    assert.equal(handle.fd, -1);
+  } finally {
+    await app.close();
+    await rm(base, { recursive: true, force: true });
+  }
+});

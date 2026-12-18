@@ -291,8 +291,12 @@ function unchangedBody(
   end: number,
 ): Transform {
   const { file, size, mtimeNs } = opened;
-  // This closes the file itself, once nothing more will be read or checked: the read stream
-  // closing it at its end could race a check still waiting on the last chunk.
+  // At the end of the range this closes the file itself, once nothing more will be read or
+  // checked: the read stream closing it at its end could race a check still waiting on the last
+  // chunk. When the transfer ends early (a changed file, or Fastify destroying the body because
+  // the client went away), pipeline destroys the read stream, and a file stream's destroy closes
+  // its handle whatever autoClose says; the close below then has nothing left to do. Keep this a
+  // pipeline: a plain pipe would not pass the body's destroy back and the file would stay open.
   const read = file.createReadStream({ start, end, highWaterMark: 1024 * 1024, autoClose: false });
   const checked = new Transform({
     transform(chunk, _encoding, callback) {
