@@ -220,7 +220,7 @@
                   <small class="dim">
                     {#if summary?.online === false}Folder offline.
                     {:else if summary?.scanState === 'failed'}File check stopped. Check files to retry.
-                    {:else if summary?.lastScanAt && summary.scanState !== 'pending'}Files checked {checkedDate(summary.lastScanAt)}. {/if}{automaticText(overview.automaticMatching, folder, running && folderName(running.label))}
+                    {:else if summary?.lastScanAt && summary.scanState !== 'pending'}Files checked {checkedDate(summary.lastScanAt)}. {/if}{automaticText(overview.automaticMatching, folder, running && (names[overview.folders.indexOf(running)] ?? running.label))}
                   </small>
                   {#if folder.unavailable}
                     <small class="dim">{unavailableText(folder.unavailable, summary?.online)}</small>
