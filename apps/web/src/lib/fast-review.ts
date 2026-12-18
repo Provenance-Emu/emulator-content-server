@@ -460,11 +460,17 @@ export function createFastReview(
 
   async function skip(row: ReviewRow) {
     if (state.busy) return;
-    await track(flushReviewed());
-    update({
-      done: { ...state.done, [row.id]: 'skipped' },
-      last: { kind: 'skip', rowIds: [row.id], saved: [] },
-    });
+    // Hold busy while the earlier reviewed marks go out, so an accept can't slip in and lose its undo.
+    update({ busy: row.id });
+    try {
+      await track(flushReviewed());
+      update({
+        done: { ...state.done, [row.id]: 'skipped' },
+        last: { kind: 'skip', rowIds: [row.id], saved: [] },
+      });
+    } finally {
+      update({ busy: null });
+    }
   }
 
   /** Removes the recorded slots, forgetting each one once it's gone so a retry does the rest. */
