@@ -248,3 +248,150 @@ test('a batch accept is one action, and undo takes the whole batch back', async 
   ]);
   review.dispose();
 });
+
+test('a lone title never takes a cover that names another game', () => {
+  const list = choices({
+    candidates: [
+      candidate({ id: 'm1', title: 'Combat', confidence: 'checksum' }),
+      candidate({ id: 'a1', kind: 'artwork', title: 'Air-Sea Battle', confidence: 'checksum' }),
+    ],
+  });
+  assert.equal(list.length, 1);
+  assert.equal(list[0]?.cover, null);
+});
+
+test('a sure title with a cover matched only by name is not accepted in bulk', () => {
+  const list = choices({
+    candidates: [
+      candidate({ id: 'm1', title: 'Combat', confidence: 'checksum' }),
+      candidate({ id: 'a1', kind: 'artwork', title: 'Combat', confidence: 'name' }),
+    ],
+  });
+  assert.equal(highConfidence(list), false);
+});
+
+test('suggestions load two at a time and wait when matching is busy', async () => {
+  const { client } = fakeClient();
+  let active = 0;
+  let most = 0;
+  let refused = 0;
+  const base = client.sourceMatches;
+  client.sourceMatches = async () => {
+    if (refused === 0) {
+      refused++;
+      throw Object.assign(new Error('busy'), { status: 429, retryAfterMs: 1 });
+    }
+    active++;
+    most = Math.max(most, active);
+    await settle();
+    active--;
+    return base();
+  };
+  const review = createFastReview(client as never, 'job', () => ({}));
+  const items = ['s1', 's2', 's3', 's4'].map((sourceId) => ({ ...item, sourceId }));
+  review.preload(items);
+  for (
+    let i = 0;
+    i < 20 && items.some((x) => get(review).loaded[x.sourceId]?.status !== 'ready');
+    i++
+  )
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(most, 2);
+  assert.ok(items.every((x) => get(review).loaded[x.sourceId]?.status === 'ready'));
+  review.dispose();
+});
+
+test('after a conflict, accept leaves a slot alone that someone else filled meanwhile', async () => {
+  const { client, calls } = fakeClient();
+  const review = createFastReview(client as never, 'job', () => ({}));
+  review.preload([item]);
+  await settle();
+  await settle();
+  const save = client.saveSourceMatch;
+  let first = true;
+  client.saveSourceMatch = async (id, req, candidateId, revision) => {
+    if (first) {
+      first = false;
+      // Another window saves details first.
+      await save(id, req, 'm2', revision);
+      throw Object.assign(new Error('conflict'), { status: 409 });
+    }
+    return save(id, req, candidateId, revision);
+  };
+  await review.accept({ id: 's1', name: 'Pitfall!', items: [item] });
+  assert.deepEqual(calls, ['save m2', 'save a1']);
+  await review.undo();
+  assert.deepEqual(calls.slice(2), ['remove artwork:front'], 'undo leaves the other save in place');
+  review.dispose();
+});
+
+test('a disc with no suggestion for the chosen title stays waiting for review', async () => {
+  const { client, calls } = fakeClient();
+  const review = createFastReview(client as never, 'job', () => ({}));
+  const disc2: LibraryJobItem = { ...item, sourceId: 's2' };
+  review.preload([item]);
+  await settle();
+  await settle();
+  const row = { id: 's1', name: 'Pitfall!', items: [item, disc2] };
+  await review.accept(row);
+  assert.equal(get(review).done.s1, undefined, 'the row stays in the list');
+  assert.match(get(review).failure ?? '', /One disc/);
+  await review.finish();
+  assert.ok(calls.includes('reviewed s1'));
+  assert.ok(!calls.includes('reviewed s2'));
+  review.dispose();
+});
+
+test('finishing sends the held marks, waits for a save in progress, and ends undo', async () => {
+  const { client, calls } = fakeClient();
+  const review = createFastReview(client as never, 'job', () => ({}));
+  review.preload([item]);
+  await settle();
+  await settle();
+  const accepting = review.accept({ id: 's1', name: 'Pitfall!', items: [item] });
+  const finished = review.finish();
+  await Promise.all([accepting, finished]);
+  assert.equal(calls.at(-1), 'reviewed s1');
+  assert.equal(get(review).last, null);
+  review.dispose();
+});
+
+test('a reviewed mark that fails is kept and sent again', async () => {
+  const { client, calls } = fakeClient();
+  const review = createFastReview(client as never, 'job', () => ({}));
+  review.preload([item]);
+  await settle();
+  await settle();
+  await review.accept({ id: 's1', name: 'Pitfall!', items: [item] });
+  const mark = client.reviewLibraryJobItem;
+  client.reviewLibraryJobItem = async () => {
+    throw new Error('offline');
+  };
+  await review.finish();
+  assert.match(get(review).failure ?? '', /reviewed/);
+  client.reviewLibraryJobItem = mark;
+  await review.finish();
+  assert.equal(calls.at(-1), 'reviewed s1');
+  review.dispose();
+});
+
+test('an undo that fails partway can be tried again and finishes the rest', async () => {
+  const { client, calls } = fakeClient();
+  const review = createFastReview(client as never, 'job', () => ({}));
+  review.preload([item]);
+  await settle();
+  await settle();
+  await review.accept({ id: 's1', name: 'Pitfall!', items: [item] });
+  const remove = client.removeSourceMatch;
+  client.removeSourceMatch = async (id, kind, revision, signal, role) => {
+    if (kind === 'artwork') throw new Error('offline');
+    return remove(id, kind, revision, signal, role);
+  };
+  await review.undo();
+  assert.ok(get(review).last, 'undo is still offered');
+  client.removeSourceMatch = remove;
+  await review.undo();
+  assert.deepEqual(calls.slice(2), ['remove metadata', 'remove artwork:front']);
+  assert.equal(get(review).last, null);
+  review.dispose();
+});

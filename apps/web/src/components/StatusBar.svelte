@@ -44,10 +44,10 @@
     return unassigned ? 'Unassigned folders' : 'All libraries';
   }
   const kindText = (job: LibraryJob) => (job.kind === 'scan' ? 'Checking files' : 'Finding details and covers');
-  function stuckText(job: LibraryJob) {
-    if (job.state === 'interrupted') return 'Paused when the server stopped';
+  /** A long folder check or lookup can go quiet and still be working, so it's only noted. */
+  function quietText(job: LibraryJob) {
     const minutes = Math.round((Date.now() - Date.parse(job.updatedAt)) / 60_000);
-    return `No progress for ${Math.max(Math.round(STALL_MS / 60_000), minutes)} minutes`;
+    return `still working, no progress for ${Math.max(Math.round(STALL_MS / 60_000), minutes)} minutes`;
   }
   function review() {
     reviewRequest.set(summary?.reviewJobId ?? null);
@@ -100,7 +100,7 @@
           <h2>Running</h2>
           {#each summary.running as job (job.id)}
             <div class="status-bar-item">
-              <span><strong>{scopeName(job)}</strong><span class="dim">{kindText(job)}{job.state === 'queued' ? ' · waiting' : ''}</span></span>
+              <span><strong>{scopeName(job)}</strong><span class="dim">{kindText(job)}{job.state === 'queued' ? ' · waiting' : ''}{summary.quiet.includes(job.id) ? ` · ${quietText(job)}` : ''}</span></span>
               <progress max={Math.max(1, job.total)} value={job.processed} aria-label={`${scopeName(job)} progress`}></progress>
               <span class="dim">{job.processed.toLocaleString()} of {job.total.toLocaleString()}</span>
             </div>
@@ -113,7 +113,7 @@
             <h2>Stopped</h2>
             {#each summary.stalled as job (job.id)}
               <div class="status-bar-item">
-                <span><strong>{scopeName(job)}</strong><span class="dim">{kindText(job)} · {stuckText(job)} · {job.processed.toLocaleString()} of {job.total.toLocaleString()} done</span></span>
+                <span><strong>{scopeName(job)}</strong><span class="dim">{kindText(job)} · Paused · {job.processed.toLocaleString()} of {job.total.toLocaleString()} done</span></span>
                 <button type="button" disabled={!!$bar.busy} onclick={() => void bar.resume(job)}>
                   {$bar.busy === job.id ? 'Restarting…' : 'Restart'}
                 </button>
