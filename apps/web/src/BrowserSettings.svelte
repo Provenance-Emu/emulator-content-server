@@ -63,6 +63,7 @@
     {#each setup.steps as step}<li>{step}</li>{/each}
     <li><a href={setup.address}>Open {setup.address}</a></li>
   </ol>
+  {#if setup.alternatives.length}<p class="dim">If that address does not open on this device, try {#each setup.alternatives as alternative, index (alternative)}{index ? ' or ' : ''}<a href={alternative}>{alternative}</a>{/each}.</p>{/if}
   <p class="dim">Certificate fingerprint (SHA-256): <code class="browser-fingerprint">{setup.fingerprint}</code></p>
 </section>{/if}
 
@@ -115,7 +116,7 @@
     {#each groups as group (group)}
       <h3>{group}</h3>
       <ul class="status-features">{#each features.list().filter(feature => feature.group === group) as feature (feature.id)}
-        <li class:on={feature.available}><Icon name={feature.available ? 'check' : 'close'} /><span>{feature.label}</span>{#if !feature.available && !secure && needsSecureAddress(feature.id)}<span class="dim"> · needs https</span>{/if}<span class="visually-hidden">{feature.available ? 'available' : 'not available'}</span></li>
+        <li class:on={feature.available}><Icon name={feature.available ? 'check' : 'close'} /><span>{feature.label}</span>{#if !feature.available && !secure && needsSecureAddress(feature.id, browser)}<span class="dim"> · needs https</span>{/if}<span class="visually-hidden">{feature.available ? 'available' : 'not available'}</span></li>
       {/each}</ul>
     {/each}
     {#if missing.some(feature => feature.help?.kind === 'elsewhere')}<p class="dim">Some controller abilities exist only in Chrome and Edge on a computer.</p>{/if}

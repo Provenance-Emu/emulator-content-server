@@ -6,6 +6,7 @@ import {
   type BrowserKind,
   browserKind,
   installAdvice,
+  needsSecureAddress,
   runsInstalled,
   secureHostname,
   secureSetup,
@@ -115,10 +116,15 @@ test('a missing ability is explained by what would actually bring it back', () =
     abilityHelp('wasm.relaxedSimd', { browser: 'safari', secure: true })?.text ?? '',
     /“WebAssembly Relaxed SIMD”/,
   );
-  assert.match(
-    abilityHelp('graphics.webgpu', { browser: 'safari', secure: true })?.text ?? '',
-    /“WebGPU”/,
-  );
+  // Safari 26 and later have WebGPU on where the system supports it: no flag to flip there,
+  // and the flag is named only for an older Safari.
+  for (const browser of ['safari', 'ios'] as const) {
+    const webgpu = abilityHelp('graphics.webgpu', { browser, secure: true })?.text ?? '';
+    assert.match(webgpu, /26 and later/, browser);
+    assert.match(webgpu, /no setting adds it/, browser);
+    assert.match(webgpu, /older .*Feature Flags as “WebGPU”/, browser);
+    assert.doesNotMatch(webgpu, /turn on “WebGPU”/, browser);
+  }
   // Safari has no switch for abilities WebKit never built.
   for (const id of ['input.midi', 'input.hid', 'input.serial', 'input.keyboardLock'] as const)
     assert.equal(abilityHelp(id, { browser: 'safari', secure: true })?.kind, 'elsewhere', id);
@@ -134,6 +140,18 @@ test('a missing ability is explained by what would actually bring it back', () =
     /about:config/,
   );
   assert.equal(abilityHelp('input.hid', { browser: 'safari', secure: true })?.kind, 'elsewhere');
+  // Over plain http too, what WebKit never built is not something https would bring back.
+  for (const browser of ['safari', 'ios'] as const)
+    for (const id of ['input.midi', 'input.hid', 'input.serial', 'input.keyboardLock'] as const) {
+      const help = abilityHelp(id, { browser, secure: false });
+      assert.equal(help?.kind, 'elsewhere', `${browser} ${id}`);
+      assert.doesNotMatch(help?.text ?? '', /secure address|https/, `${browser} ${id}`);
+      assert.equal(needsSecureAddress(id, browser), false, `${browser} ${id}`);
+    }
+  assert.equal(needsSecureAddress('input.hid', 'chromium'), true);
+  assert.equal(needsSecureAddress('storage.files', 'safari'), true);
+  assert.equal(abilityHelp('input.midi', { browser: 'firefox', secure: false })?.kind, 'address');
+  assert.equal(abilityHelp('input.hid', { browser: 'firefox', secure: false })?.kind, 'elsewhere');
   // Chrome itself has WebHID, so a missing one there has no canned explanation.
   assert.equal(abilityHelp('input.hid', chrome), null);
   assert.equal(abilityHelp('screen.fullscreen', chrome), null);
@@ -180,16 +198,21 @@ test('secure setup points at the https port on the same host and stays quiet whe
     'https://[fe80::1]:8443/ui/#/settings',
     'browsers report IPv6 hosts in brackets; they are not doubled',
   );
-  // A DNS alias the certificate does not cover moves to a covered name.
+  // A DNS alias the certificate does not cover moves to an address the server holds; the
+  // `.local` name, made from its hostname, may not resolve there, so it is offered beside it.
   const covered = { ...access, names: ['localhost', 'studio.local', '127.0.0.1', '192.168.1.50'] };
-  assert.equal(
-    secureSetup({
-      browser: 'ios',
-      secure: false,
-      access: covered,
-      location: { ...location, hostname: 'server.home.arpa' },
-    })?.address,
-    'https://studio.local:8443/ui/#/settings',
+  const aliased = secureSetup({
+    browser: 'ios',
+    secure: false,
+    access: covered,
+    location: { ...location, hostname: 'server.home.arpa' },
+  });
+  assert.equal(aliased?.address, 'https://192.168.1.50:8443/ui/#/settings');
+  assert.deepEqual(aliased?.alternatives, ['https://studio.local:8443/ui/#/settings']);
+  assert.deepEqual(
+    secureSetup({ browser: 'ios', secure: false, access: covered, location })?.alternatives,
+    [],
+    'a covered host needs no alternatives',
   );
   assert.equal(
     secureSetup({
@@ -212,5 +235,12 @@ test('secure hostname keeps a covered host and falls back to a covered home-netw
     '10.0.0.4',
   );
   assert.equal(secureHostname('nas.lan', ['localhost', '::1', 'fd00::4']), 'fd00::4');
+  // An address the server holds comes before a `.local` name made from its hostname, and a
+  // self-assigned address comes last.
+  assert.equal(
+    secureHostname('nas.lan', ['169.254.3.3', 'fe80::1', 'nas.local', 'fd00::4', '10.0.0.4']),
+    '10.0.0.4',
+  );
+  assert.equal(secureHostname('nas.lan', ['localhost', 'fe80::1', 'nas.local']), 'nas.local');
   assert.equal(secureHostname('nas.lan', ['localhost']), 'nas.lan');
 });

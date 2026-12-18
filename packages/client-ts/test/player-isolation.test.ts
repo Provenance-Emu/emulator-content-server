@@ -53,6 +53,16 @@ test('isolation responses cannot redirect the iframe to another host, path or cr
     answer = { ...session, url };
     await assert.rejects(client.createPlayerIsolation('org.example.dolphin'), /Invalid isolated/);
   }
+  // The companion's scheme follows the client's: https only beside the secure address.
+  const secureClient = new ContentClient('https://localhost:8443', 'generated-token');
+  answer = { ...session, url: `https://127.0.0.1:54321/${id}/dolphin-sandbox.html` };
+  assert.deepEqual(await secureClient.createPlayerIsolation('org.example.dolphin'), answer);
+  await assert.rejects(client.createPlayerIsolation('org.example.dolphin'), /Invalid isolated/);
+  answer = session;
+  await assert.rejects(
+    secureClient.createPlayerIsolation('org.example.dolphin'),
+    /Invalid isolated/,
+  );
   answer = { ...session, id: 'cd'.repeat(24) };
   await assert.rejects(client.createPlayerIsolation('org.example.dolphin'), /Invalid isolated/);
   answer = { ...session, expiresAt: 'invalid' };

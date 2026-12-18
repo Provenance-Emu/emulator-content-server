@@ -303,9 +303,13 @@ async function serveOnTerminal(dataDir: string, daemon: boolean): Promise<void> 
   if (uiDir) console.log(`interface at http://${listen.host}:${listen.port}/ui/`);
   const secure = server.secureAddress();
   if (secure) {
-    console.log(`secure interface for browsers at https://${secure.name}:${secure.port}/ui/`);
+    const at = (name: string) => (name.includes(':') ? `[${name}]` : name);
+    console.log(`secure interface for browsers at https://${at(secure.name)}:${secure.port}/ui/`);
+    // Another device may not resolve or reach every name; the certificate covers all of these.
+    for (const name of secure.alternatives)
+      console.log(`  or, if that does not open, https://${at(name)}:${secure.port}/ui/`);
     console.log(
-      `trust it on each device once: http://${secure.name}:${listen.port}/setup/secure-access.mobileconfig`,
+      `trust it on each device once: http://${at(secure.name)}:${listen.port}/setup/secure-access.mobileconfig`,
     );
     console.log(`certificate authority fingerprint (SHA-256): ${secure.fingerprint}`);
   }

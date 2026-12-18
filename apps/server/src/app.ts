@@ -33,7 +33,7 @@ import { registerPlayerIsolation } from './player-isolation.js';
 import { loadPlayerProfiles } from './player-profiles.js';
 import { registerRoutes } from './routes.js';
 import { registerSecureAccess } from './secure-access.js';
-import { holdSecureListener } from './secure-listener.js';
+import { holdSecureListener, secureAddressNames } from './secure-listener.js';
 import { registerServerUpdates, type ServerUpdates } from './server-updates.js';
 import { type RetentionResult, scheduleRetention } from './trash.js';
 import { davAuthenticator, isDavRequest, registerWebDav } from './webdav.js';
@@ -96,8 +96,17 @@ export async function openServer(options: OpenServerOptions): Promise<{
    * it could not be opened.
    */
   holdSecureAddress: (listen: { host: string; port: number }) => Promise<boolean>;
-  /** The HTTPS address this run serves, named for the home network, or null. */
-  secureAddress: () => { name: string; port: number; fingerprint: string } | null;
+  /**
+   * The HTTPS address this run serves, named for the home network, or null. `name` is the
+   * covered name likeliest to be reachable from another device; `alternatives` are a few other
+   * covered names, since the server cannot know which of them a device can resolve or route to.
+   */
+  secureAddress: () => {
+    name: string;
+    alternatives: string[];
+    port: number;
+    fingerprint: string;
+  } | null;
   /**
    * Call after `listen` and before `offerLocalOwnerSignIn`. When the server listens beyond
    * loopback, also binds `127.0.0.1` on the same port so no other program can stand in for it
@@ -192,6 +201,8 @@ export async function openServer(options: OpenServerOptions): Promise<{
     catalog.close();
   });
   let loopback: import('node:http').Server | null = null;
+  /** The host the secure listener was bound to, preferred when the certificate covers it. */
+  let secureHost: string | undefined;
   return {
     app,
     catalog,
@@ -206,6 +217,7 @@ export async function openServer(options: OpenServerOptions): Promise<{
      */
     holdSecureAddress: async (listen: { host: string; port: number }) => {
       if (context.secureAccess) return true;
+      secureHost = listen.host.replace(/^\[|\]$/g, '').toLowerCase();
       context.secureAccess = await holdSecureListener(app, {
         dataDir,
         label: context.catalog.server().displayName,
@@ -217,14 +229,11 @@ export async function openServer(options: OpenServerOptions): Promise<{
     secureAddress: () => {
       const secure = context.secureAccess;
       if (!secure) return null;
-      const names = secure.material().names;
-      const name =
-        names.find((entry) => entry.endsWith('.local')) ??
-        names.find(
-          (entry) => entry !== 'localhost' && !entry.includes(':') && !/^127\./.test(entry),
-        ) ??
-        'localhost';
-      return { name, port: secure.port, fingerprint: secure.material().authorityFingerprint };
+      return {
+        ...secureAddressNames(secure.material().names, secureHost),
+        port: secure.port,
+        fingerprint: secure.material().authorityFingerprint,
+      };
     },
     offerLocalOwnerSignIn: async () => {
       if (!context.localTrust || context.localOwnerKey) return !!context.localOwnerKey;

@@ -373,7 +373,7 @@ paths:
     post:
       operationId: createPlayerIsolation
       tags: [Players]
-      description: Read bearer required. Local HTTP browser only; actual socket peer, Host, and exact Origin must be loopback. Creates a bounded ten-minute companion listener serving only a fixed first-party bootstrap for an enabled threaded Dolphin profile. No credentials, content, API, or registry resources are served by that listener.
+      description: Read bearer required. Local browser only; actual socket peer, Host, and exact Origin must be loopback, on the plain HTTP port or, when the server holds one, its secure HTTPS address (the Origin scheme must match the connection's). Creates a bounded ten-minute companion listener serving only a fixed first-party bootstrap for an enabled threaded Dolphin profile. No credentials, content, API, or registry resources are served by that listener.
       parameters:
         - { name: Origin, in: header, required: true, schema: { type: string } }
       requestBody:
@@ -384,7 +384,7 @@ paths:
             schema: { $ref: '#/components/schemas/PlayerIsolationDraft' }
       responses:
         '201':
-          description: Separate loopback origin and random fixed bootstrap route. Four active listeners globally and two per actor. Expired or closed sessions retain 404-only origins, up to 64 listeners per main-server lifetime, to prevent origin reuse while an old iframe may still run. All listeners close with the main server.
+          description: Separate loopback origin and random fixed bootstrap route. The companion uses the parent's scheme; an https parent gets an https companion served with the secure address's certificate. Four active listeners globally and two per actor. Expired or closed sessions retain 404-only origins, up to 64 listeners per main-server lifetime, to prevent origin reuse while an old iframe may still run. All listeners close with the main server.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/PlayerIsolationSession' }
@@ -397,7 +397,7 @@ paths:
     delete:
       operationId: closePlayerIsolation
       tags: [Players]
-      description: Close the caller actor's ephemeral local companion. Requires the same read bearer and local HTTP origin policy as creation. Foreign or expired session identifiers are not disclosed.
+      description: Close the caller actor's ephemeral local companion. Requires the same read bearer and local browser origin policy as creation. Foreign or expired session identifiers are not disclosed.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, pattern: '^[a-f0-9]{48}$' } }
         - { name: Origin, in: header, required: true, schema: { type: string } }
@@ -3314,7 +3314,7 @@ components:
       required: [id, url, expiresAt]
       properties:
         id: { type: string, pattern: '^[a-f0-9]{48}$' }
-        url: { type: string, format: uri, pattern: '^http://127\.0\.0\.1:[0-9]{1,5}/[a-f0-9]{48}/dolphin-sandbox\.html$' }
+        url: { type: string, format: uri, pattern: '^https?://127\.0\.0\.1:[0-9]{1,5}/[a-f0-9]{48}/dolphin-sandbox\.html$' }
         expiresAt: { type: string, format: date-time }
     PlayerConfiguration:
       type: object

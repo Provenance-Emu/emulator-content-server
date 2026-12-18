@@ -8,7 +8,7 @@ import test from 'node:test';
 import { openServer } from '../src/index.js';
 import { ensureLocalTls, permittedAddress } from '../src/local-tls.js';
 import { cookieToken } from '../src/secure-access.js';
-import { bindFailure } from '../src/secure-listener.js';
+import { bindFailure, secureAddressNames } from '../src/secure-listener.js';
 
 const names = { dns: ['localhost', 'studio.local'], ips: ['127.0.0.1', '::1', '192.168.1.50'] };
 
@@ -311,4 +311,37 @@ test('a secure listener that cannot bind says why', () => {
     bindFailure(8443, failure()),
     'Secure address unavailable: could not listen on port 8443',
   );
+});
+
+test('the address to open prefers one the server holds over a .local name made from its hostname', () => {
+  const covered = [
+    '127.0.0.1',
+    '::1',
+    '192.168.1.50',
+    'fd00::4',
+    'fe80::1',
+    'localhost',
+    'studio.local',
+  ];
+  // A device that reached the server by a DNS alias may not resolve studio.local, so the LAN
+  // address comes first and the .local name is offered beside it; link-local ones never are.
+  assert.deepEqual(secureAddressNames(covered), {
+    name: '192.168.1.50',
+    alternatives: ['fd00::4', 'studio.local'],
+  });
+  assert.deepEqual(secureAddressNames(covered, '0.0.0.0').name, '192.168.1.50');
+  // Bound to one covered address, that address is the one that answers.
+  assert.equal(secureAddressNames(covered, 'fd00::4').name, 'fd00::4');
+  assert.deepEqual(secureAddressNames(covered, '127.0.0.1'), {
+    name: 'localhost',
+    alternatives: [],
+  });
+  assert.deepEqual(secureAddressNames(['localhost', 'studio.local', '127.0.0.1']), {
+    name: 'studio.local',
+    alternatives: [],
+  });
+  assert.deepEqual(secureAddressNames(['localhost', '127.0.0.1']), {
+    name: 'localhost',
+    alternatives: [],
+  });
 });

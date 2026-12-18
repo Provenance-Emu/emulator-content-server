@@ -89,6 +89,37 @@ export async function holdSecureListener(
   };
 }
 
+/**
+ * The covered name to tell people to open, and a few others to try if it does not open. Most
+ * likely to be reachable first: the address the listener was bound to when it is one, then
+ * home-network IPv4, IPv6, `.local` names, and self-assigned addresses last (never offered as
+ * alternatives). The `.local` name is made from this computer's hostname, and a device that
+ * reaches the server another way (a DNS alias, an address Docker publishes) may not resolve it, so
+ * it never comes before an address the server holds.
+ */
+export function secureAddressNames(
+  names: readonly string[],
+  boundHost?: string,
+): { name: string; alternatives: string[] } {
+  const loopback = (value: string) =>
+    value === 'localhost' || value === '::1' || value.startsWith('127.');
+  const linkLocal = (value: string) => value.startsWith('169.254.') || /^fe[89ab]/i.test(value);
+  // A listener on loopback answers nothing else.
+  if (boundHost && loopback(boundHost)) return { name: 'localhost', alternatives: [] };
+  const rank = (value: string) => {
+    if (value === boundHost) return -1;
+    if (linkLocal(value)) return value.includes(':') ? 4 : 3;
+    if (value.endsWith('.local')) return 2;
+    return value.includes(':') ? 1 : /^[0-9.]+$/.test(value) ? 0 : 2;
+  };
+  const [name = 'localhost', ...rest] = names
+    .filter((value) => !loopback(value))
+    .map((value, index) => ({ value, index }))
+    .sort((a, b) => rank(a.value) - rank(b.value) || a.index - b.index)
+    .map(({ value }) => value);
+  return { name, alternatives: rest.filter((value) => !linkLocal(value)).slice(0, 3) };
+}
+
 /** Says "in use" only when it is; any other failure names its code (EACCES, EADDRNOTAVAIL). */
 export function bindFailure(port: number, error: NodeJS.ErrnoException): string {
   if (error.code === 'EADDRINUSE') return `Secure address unavailable: port ${port} is in use`;

@@ -52,6 +52,11 @@ test('the companion origin must differ from the authenticated app, with no injec
   assert.throws(() =>
     isolatedPlayerUrl({ ...good, expiresAt: '2000-01-01' }, 'http://127.0.0.1:8473'),
   );
+  // A page on the secure address gets an https companion, and only that page does.
+  const secure = { ...good, url: 'https://127.0.0.1:59812/session/' };
+  assert.equal(isolatedPlayerUrl(secure, 'https://localhost:8443').protocol, 'https:');
+  assert.throws(() => isolatedPlayerUrl(good, 'https://localhost:8443'));
+  assert.throws(() => isolatedPlayerUrl(secure, 'http://127.0.0.1:8473'));
 });
 
 test('GameCube defaults include both sticks and Z while preserving a saved layout', async () => {

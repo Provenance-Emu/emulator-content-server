@@ -172,10 +172,19 @@ const NOT_IN_WEBKIT = new Set<string>([
   'input.keyboardLock',
 ]);
 
+/** Whether this browser family has no implementation of the ability at all, so no setting or address brings it. */
+function absentHere(id: string, browser: BrowserKind): boolean {
+  if ((browser === 'safari' || browser === 'ios') && NOT_IN_WEBKIT.has(id)) return true;
+  return CHROMIUM_DESKTOP_ONLY.has(id) && browser !== 'chromium' && browser !== 'edge';
+}
+
 /**
  * The exact name Safari shows under Feature Flags for each ability that has one, copied from
  * WebKit's `UnifiedWebPreferences.yaml` (`humanReadableName`). Most are on by default in
  * current Safari; the flag is only worth checking when a probe still says no.
+ *
+ * WebGPU is left out on purpose: Safari 26 and later have it on wherever the system supports it,
+ * so pointing at the flag misleads; its advice is in `webgpu` below.
  */
 export const SAFARI_FLAGS: Partial<Record<string, string>> = {
   'wasm.simd': 'WebAssembly SIMD',
@@ -183,7 +192,6 @@ export const SAFARI_FLAGS: Partial<Record<string, string>> = {
   'wasm.memory64': 'WebAssembly Memory64',
   'wasm.tailCalls': 'WebAssembly Tail Calls',
   'wasm.stackSwitching': 'JavaScript Promise Integration',
-  'graphics.webgpu': 'WebGPU',
   'graphics.offscreenCanvas': 'OffscreenCanvas',
   'graphics.videoEncoder': 'WebCodecs Video API',
   'storage.files': 'File System API',
@@ -201,9 +209,12 @@ function safariFlag(browser: 'safari' | 'ios', flag: string): string {
     : `In Safari, open Settings › Advanced and tick “Show features for web developers”. Then open the Feature Flags tab and turn on “${flag}”. Quit and reopen Safari and the app from the Dock. Safari Technology Preview has its own, newer list.`;
 }
 
-/** Whether the ability is held back only because this page is on plain http. */
-export function needsSecureAddress(id: string): boolean {
-  return SECURE_ONLY.has(id);
+/**
+ * Whether the ability is held back only because this page is on plain http. False where this
+ * browser family has no implementation at all, since a secure address would not bring it.
+ */
+export function needsSecureAddress(id: string, browser: BrowserKind): boolean {
+  return SECURE_ONLY.has(id) && !absentHere(id, browser);
 }
 
 const experimental: Record<BrowserKind, string> = {
@@ -222,9 +233,11 @@ const webgpu: Record<BrowserKind, string> = {
   chromium:
     'Update the browser first. If it is still missing, open chrome://flags, search for WebGPU, turn it on, and restart the browser.',
   edge: 'Update the browser first. If it is still missing, open edge://flags, search for WebGPU, turn it on, and restart the browser.',
-  // Safari 26 ships it switched on; an older Safari has no dependable switch for it.
-  safari: 'Safari 26 and later have it. Update macOS or Safari to get it.',
-  ios: 'iOS 26 and later have it. Update iOS or iPadOS to get it.',
+  // Safari 26 ships it switched on where the system supports it. Only an older Safari has it
+  // behind the WebGPU feature flag, so the flag is mentioned for that case alone.
+  safari:
+    'Safari 26 and later have it on wherever macOS supports it, so update macOS and Safari first. If it is still missing on Safari 26 or later, this Mac does not offer it and no setting adds it. An older Safari lists it under Feature Flags as “WebGPU”.',
+  ios: 'Safari on iOS and iPadOS 26 and later has it on wherever the device supports it, so update iOS or iPadOS first. If it is still missing on version 26 or later, this device does not offer it and no setting adds it. An older version lists it under Settings › Apps › Safari › Advanced › Feature Flags as “WebGPU”.',
   android:
     'Update the browser first. If it is still missing, open chrome://flags, search for WebGPU, turn it on, and restart the browser.',
   firefox:
@@ -240,7 +253,17 @@ export function abilityHelp(
   id: FeatureId,
   input: { browser: BrowserKind; secure: boolean },
 ): AbilityHelp | null {
-  if (!input.secure && SECURE_ONLY.has(id))
+  const apple = input.browser === 'safari' || input.browser === 'ios';
+  // Checked before the address: a secure address does not add what WebKit never built.
+  if (apple && NOT_IN_WEBKIT.has(id))
+    return {
+      kind: 'elsewhere',
+      text:
+        id === 'input.midi'
+          ? 'Safari does not have this, and no setting adds it. Chrome, Edge and Firefox on a computer do.'
+          : 'Safari does not have this, and no setting adds it. Chrome and Edge on a computer do.',
+    };
+  if (!input.secure && needsSecureAddress(id, input.browser))
     return {
       kind: 'address',
       text: 'Needs a secure address. Open the server at an https address, or on the computer it runs on at http://localhost.',
@@ -250,15 +273,6 @@ export function abilityHelp(
     return {
       kind: 'player',
       text: 'Only the player switches this on, when a game starts. The player’s own “This browser” list shows whether it worked.',
-    };
-  const apple = input.browser === 'safari' || input.browser === 'ios';
-  if (apple && NOT_IN_WEBKIT.has(id))
-    return {
-      kind: 'elsewhere',
-      text:
-        id === 'input.midi'
-          ? 'Safari does not have this, and no setting adds it. Chrome, Edge and Firefox on a computer do.'
-          : 'Safari does not have this, and no setting adds it. Chrome and Edge on a computer do.',
     };
   const flag = SAFARI_FLAGS[id];
   if (apple && flag)
@@ -281,25 +295,51 @@ export interface SecureSetup {
   steps: string[];
   /** This page at the server's https address. */
   address: string;
+  /**
+   * The same page at other names the certificate covers, when the host in the bar is not one of
+   * them. The server cannot know which of its names another device can reach, so these are
+   * offered beside `address` rather than instead of it.
+   */
+  alternatives: string[];
   fingerprint: string;
+}
+
+/** A self-assigned address: usable only on the same link, and IPv6 ones need a zone browsers drop. */
+function linkLocal(value: string): boolean {
+  return value.startsWith('169.254.') || /^fe[89ab]/i.test(value);
+}
+
+/**
+ * Covered names another device might reach, most likely first: a home-network IPv4 address, an
+ * IPv6 address, then a `.local` name, then self-assigned (link-local) addresses. The `.local`
+ * name comes from the server's own hostname, and a device that reached the server some other
+ * way (a DNS alias, an address Docker publishes) may not resolve it, so it is not preferred
+ * over an address the server actually holds.
+ */
+function fallbackHosts(covered: string[]): string[] {
+  const loopback = (value: string) =>
+    value === 'localhost' || value === '::1' || value.startsWith('127.');
+  const rank = (value: string) => {
+    if (linkLocal(value)) return value.includes(':') ? 4 : 3;
+    if (value.endsWith('.local')) return 2;
+    return value.includes(':') ? 1 : /^[0-9.]+$/.test(value) ? 0 : 2;
+  };
+  return covered
+    .filter((value) => !loopback(value))
+    .map((value, index) => ({ value, index }))
+    .sort((a, b) => rank(a.value) - rank(b.value) || a.index - b.index)
+    .map(({ value }) => value);
 }
 
 /**
  * The host to open the secure address at: the one in the bar when the certificate covers it (or
- * the server does not say what it covers), otherwise a covered `.local` name, then a covered
- * home-network address. Browsers report IPv6 hosts in brackets; the result has none.
+ * the server does not say what it covers), otherwise the likeliest covered name (see
+ * `fallbackHosts`). Browsers report IPv6 hosts in brackets; the result has none.
  */
 export function secureHostname(current: string, covered?: string[]): string {
   const bare = current.replace(/^\[|\]$/g, '').toLowerCase();
   if (!covered?.length || covered.includes(bare)) return bare;
-  const loopback = (value: string) =>
-    value === 'localhost' || value === '::1' || value.startsWith('127.');
-  return (
-    covered.find((value) => value.endsWith('.local')) ??
-    covered.find((value) => !loopback(value) && !value.includes(':')) ??
-    covered.find((value) => !loopback(value)) ??
-    bare
-  );
+  return fallbackHosts(covered)[0] ?? bare;
 }
 
 /**
@@ -322,8 +362,18 @@ export function secureSetup(input: {
   const { access, location } = input;
   if (input.secure || !access || !location || location.protocol !== 'http:') return null;
   const name = secureHostname(location.hostname, access.names);
-  const host = name.includes(':') ? `[${name}]` : name;
-  const address = `https://${host}:${access.port}${location.pathname}${location.search ?? ''}${location.hash ?? ''}`;
+  const at = (value: string) =>
+    `https://${value.includes(':') ? `[${value}]` : value}:${access.port}${location.pathname}${location.search ?? ''}${location.hash ?? ''}`;
+  const address = at(name);
+  const bare = location.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  // When the bar's host is not covered, the chosen name is a guess; offer the other likely ones.
+  const alternatives =
+    access.names?.length && !access.names.includes(bare)
+      ? fallbackHosts(access.names)
+          .filter((value) => value !== name && !linkLocal(value))
+          .slice(0, 3)
+          .map(at)
+      : [];
   const apple = input.browser === 'ios' || input.browser === 'safari';
   const steps =
     input.browser === 'ios'
@@ -351,6 +401,7 @@ export function secureSetup(input: {
     profileLabel: apple ? 'Download the trust profile.' : 'Download the certificate.',
     steps,
     address,
+    alternatives,
     fingerprint: access.fingerprint,
   };
 }

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { X509Certificate } from 'node:crypto';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { request as httpRequest } from 'node:http';
+import { request as httpsRequest } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -8,25 +10,34 @@ import { type Actor, DomainError } from '@ecs/domain';
 import Fastify from 'fastify';
 import type { ServerContext } from '../src/context.js';
 import { PlayerIsolationHost, registerPlayerIsolation } from '../src/player-isolation.js';
+import { holdSecureListener } from '../src/secure-listener.js';
 
 const template = Buffer.from(
   '<!doctype html><script>const parentOrigin=__ECS_PARENT_ORIGIN__;</script>',
 );
 const origin = 'http://127.0.0.1:8473';
-function get(url: string, headers: Record<string, string> = {}, path?: string, method = 'GET') {
+function get(
+  url: string,
+  headers: Record<string, string> = {},
+  path?: string,
+  method = 'GET',
+  tls?: { ca: string; servername?: string; body?: string },
+) {
   return new Promise<{
     status: number;
     headers: import('node:http').IncomingHttpHeaders;
     body: string;
   }>((resolve, reject) => {
     const parsed = new URL(url);
-    const request = httpRequest(
+    const send = parsed.protocol === 'https:' ? httpsRequest : httpRequest;
+    const request = send(
       {
         hostname: parsed.hostname,
         port: parsed.port,
         path: path ?? parsed.pathname,
         headers,
         method,
+        ...(tls ? { ca: tls.ca, servername: tls.servername } : {}),
       },
       (response) => {
         const chunks: Buffer[] = [];
@@ -41,7 +52,7 @@ function get(url: string, headers: Record<string, string> = {}, path?: string, m
       },
     );
     request.on('error', reject);
-    request.end();
+    request.end(tls?.body);
   });
 }
 
@@ -259,4 +270,92 @@ test('retired origins stay bound and lifetime listener cap cannot be evaded by c
   await host.close();
   await assert.rejects(get(first.url));
   await assert.rejects(get(second.url));
+});
+
+test('a page on the secure address gets an https companion; schemes must match the connection', async (t) => {
+  const f = await routesFixture(t);
+  await f.app.listen({ host: '127.0.0.1', port: 0 });
+  const plainPort = (f.app.server.address() as { port: number }).port;
+  // Without a secure address, an https parent is refused before anything is allocated.
+  await assert.rejects(
+    new PlayerIsolationHost(async () => template).create('owner', 'https://localhost:8443'),
+    (e: unknown) => e instanceof DomainError && e.status === 403,
+  );
+  const secure = await holdSecureListener(f.app, {
+    dataDir: f.directory,
+    label: 'Test Server',
+    host: '127.0.0.1',
+    port: 0,
+  });
+  assert.ok(secure);
+  t.after(() => secure.close());
+  f.context.secureAccess = secure;
+  const ca = new X509Certificate(secure.material().authorityDer).toString();
+  const parent = `https://localhost:${secure.port}`;
+  const post = (url: string, headers: Record<string, string>) =>
+    get(
+      url,
+      { 'content-type': 'application/json', authorization: 'Bearer owner', ...headers },
+      '/api/v1/player/isolated-sessions',
+      'POST',
+      { ca, servername: 'localhost', body: JSON.stringify({ profileId: 'dolphin' }) },
+    );
+  const secureBase = `https://127.0.0.1:${secure.port}/`;
+  // The Origin scheme must be the connection's own, on either port.
+  assert.equal(
+    (
+      await post(secureBase, {
+        host: `localhost:${secure.port}`,
+        origin: `http://localhost:${secure.port}`,
+      })
+    ).status,
+    403,
+  );
+  assert.equal(
+    (
+      await post(`http://127.0.0.1:${plainPort}/`, {
+        host: `localhost:${plainPort}`,
+        origin: `https://localhost:${plainPort}`,
+      })
+    ).status,
+    403,
+  );
+  // A forwarded protocol never stands in for TLS.
+  assert.equal(
+    (
+      await post(`http://127.0.0.1:${plainPort}/`, {
+        host: `localhost:${plainPort}`,
+        origin: `https://localhost:${plainPort}`,
+        'x-forwarded-proto': 'https',
+      })
+    ).status,
+    403,
+  );
+  const created = await post(secureBase, { host: `localhost:${secure.port}`, origin: parent });
+  assert.equal(created.status, 201, created.body);
+  const session = JSON.parse(created.body) as { id: string; url: string };
+  const url = new URL(session.url);
+  assert.equal(url.protocol, 'https:');
+  assert.equal(url.hostname, '127.0.0.1');
+  assert.notEqual(url.port, String(secure.port));
+  // The companion answers over TLS with the secure address's certificate, framed only by the parent.
+  const page = await get(session.url, {}, undefined, 'GET', { ca });
+  assert.equal(page.status, 200);
+  assert.ok(page.body.includes(JSON.stringify(parent)));
+  assert.ok(String(page.headers['content-security-policy']).includes(`frame-ancestors ${parent}`));
+  assert.equal(page.headers['cross-origin-embedder-policy'], 'require-corp');
+  // Only the exact loopback Host still gets the bootstrap.
+  assert.equal(
+    (await get(session.url, { host: `localhost:${url.port}` }, undefined, 'GET', { ca })).status,
+    404,
+  );
+  const closed = await get(
+    secureBase,
+    { authorization: 'Bearer owner', host: `localhost:${secure.port}`, origin: parent },
+    `/api/v1/player/isolated-sessions/${session.id}`,
+    'DELETE',
+    { ca, servername: 'localhost' },
+  );
+  assert.equal(closed.status, 204);
+  assert.equal((await get(session.url, {}, undefined, 'GET', { ca })).status, 404);
 });
