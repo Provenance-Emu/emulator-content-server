@@ -134,7 +134,8 @@ export async function sendSourceContent(
   if (live.availability === 'offline') {
     throw new DomainError('source-offline', 503, 'That disk is not connected');
   }
-  const { etag, size } = await sourceMetadata(full, source.id);
+  // The strong tag is what lets a dropped download continue: If-Range never matches a weak one.
+  const { downloadEtag: etag, size } = await sourceMetadata(full, source.id);
   reply.header('accept-ranges', 'bytes');
   reply.header('etag', etag);
   if (etagMatches(headerString(request, 'if-none-match'), etag)) {

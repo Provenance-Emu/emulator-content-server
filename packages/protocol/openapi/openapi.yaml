@@ -2114,7 +2114,7 @@ paths:
     get:
       operationId: readSourceContent
       tags: [Folders and sources]
-      description: Reads original bytes from a local source without importing it.
+      description: Reads original bytes from a local source without importing it. A file unchanged for two seconds has a strong ETag, so If-Range resumes a dropped download; a file still being written has a weak one and always comes back whole.
       security: [{ bearerAuth: [] }, {}]
       responses:
         '200': { $ref: '#/components/responses/Content' }
