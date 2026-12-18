@@ -33,6 +33,7 @@ export async function holdSecureListener(
     app.log.warn({ err: error }, 'Secure address unavailable: could not prepare a certificate');
     return null;
   }
+  warnIfReplaced(app, material);
   const main = app.server;
   const secure: Server = createServer({ key: material.key, cert: material.cert });
   secure.keepAliveTimeout = main.keepAliveTimeout;
@@ -64,6 +65,7 @@ export async function holdSecureListener(
     void localNames()
       .then((names) => ensureLocalTls(options.dataDir, options.label, names))
       .then((next) => {
+        warnIfReplaced(app, next);
         if (next.cert === material.cert) return;
         material = next;
         secure.setSecureContext({ key: next.key, cert: next.cert });
@@ -85,4 +87,11 @@ export async function holdSecureListener(
         secure.closeAllConnections();
       }),
   };
+}
+
+function warnIfReplaced(app: FastifyInstance, material: LocalTlsMaterial) {
+  if (!material.authorityReplaced) return;
+  app.log.warn(
+    'Secure address: the stored local authority could not be used, so it was set aside as .bak files in the tls folder and a new one was made. Devices must trust the new authority again.',
+  );
 }

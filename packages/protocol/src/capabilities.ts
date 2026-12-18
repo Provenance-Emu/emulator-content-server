@@ -56,6 +56,7 @@ export function buildCapabilities(input: {
     profilePath: string;
     certificatePath: string;
     fingerprint: string;
+    names?: string[];
   };
 }): Capabilities {
   return {

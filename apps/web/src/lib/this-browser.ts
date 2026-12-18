@@ -285,9 +285,27 @@ export interface SecureSetup {
 }
 
 /**
+ * The host to open the secure address at: the one in the bar when the certificate covers it (or
+ * the server does not say what it covers), otherwise a covered `.local` name, then a covered
+ * home-network address. Browsers report IPv6 hosts in brackets; the result has none.
+ */
+export function secureHostname(current: string, covered?: string[]): string {
+  const bare = current.replace(/^\[|\]$/g, '').toLowerCase();
+  if (!covered?.length || covered.includes(bare)) return bare;
+  const loopback = (value: string) =>
+    value === 'localhost' || value === '::1' || value.startsWith('127.');
+  return (
+    covered.find((value) => value.endsWith('.local')) ??
+    covered.find((value) => !loopback(value) && !value.includes(':')) ??
+    covered.find((value) => !loopback(value)) ??
+    bare
+  );
+}
+
+/**
  * Steps to trust the server's local certificate and move to its https address, or null when
- * the page is already secure or the server offers no secure address. The server's address
- * stays the one in the bar, because the certificate names the addresses it answers on.
+ * the page is already secure or the server offers no secure address. The host stays the one in
+ * the bar when the certificate covers it; see secureHostname.
  */
 export function secureSetup(input: {
   browser: BrowserKind;
@@ -297,12 +315,14 @@ export function secureSetup(input: {
     profilePath: string;
     certificatePath: string;
     fingerprint: string;
+    names?: string[];
   } | null;
   location?: BrowserScope['location'];
 }): SecureSetup | null {
   const { access, location } = input;
   if (input.secure || !access || !location || location.protocol !== 'http:') return null;
-  const host = location.hostname.includes(':') ? `[${location.hostname}]` : location.hostname;
+  const name = secureHostname(location.hostname, access.names);
+  const host = name.includes(':') ? `[${name}]` : name;
   const address = `https://${host}:${access.port}${location.pathname}${location.search ?? ''}${location.hash ?? ''}`;
   const apple = input.browser === 'ios' || input.browser === 'safari';
   const steps =

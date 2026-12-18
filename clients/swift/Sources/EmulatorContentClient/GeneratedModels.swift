@@ -117,12 +117,14 @@ public struct SecureAccess: Codable, Equatable, Sendable {
     public var profilePath: String
     public var certificatePath: String
     public var fingerprint: String
+    public var names: [String]?
 
-    public init(port: Int, profilePath: String, certificatePath: String, fingerprint: String) {
+    public init(port: Int, profilePath: String, certificatePath: String, fingerprint: String, names: [String]? = nil) {
         self.port = port
         self.profilePath = profilePath
         self.certificatePath = certificatePath
         self.fingerprint = fingerprint
+        self.names = names
     }
 }
 

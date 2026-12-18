@@ -60,6 +60,7 @@ export interface SecureAccess {
   profilePath: string;
   certificatePath: string;
   fingerprint: string;
+  names?: string[];
 }
 
 export interface TrashPolicy {

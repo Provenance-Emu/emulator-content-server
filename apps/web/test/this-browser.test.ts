@@ -7,6 +7,7 @@ import {
   browserKind,
   installAdvice,
   runsInstalled,
+  secureHostname,
   secureSetup,
 } from '../src/lib/this-browser.js';
 
@@ -174,10 +175,42 @@ test('secure setup points at the https port on the same host and stays quiet whe
       browser: 'safari',
       secure: false,
       access,
-      location: { ...location, hostname: 'fe80::1' },
+      location: { ...location, hostname: '[fe80::1]' },
     })?.address,
     'https://[fe80::1]:8443/ui/#/settings',
+    'browsers report IPv6 hosts in brackets; they are not doubled',
+  );
+  // A DNS alias the certificate does not cover moves to a covered name.
+  const covered = { ...access, names: ['localhost', 'studio.local', '127.0.0.1', '192.168.1.50'] };
+  assert.equal(
+    secureSetup({
+      browser: 'ios',
+      secure: false,
+      access: covered,
+      location: { ...location, hostname: 'server.home.arpa' },
+    })?.address,
+    'https://studio.local:8443/ui/#/settings',
+  );
+  assert.equal(
+    secureSetup({
+      browser: 'ios',
+      secure: false,
+      access: covered,
+      location: { ...location, hostname: '192.168.1.50' },
+    })?.address,
+    'https://192.168.1.50:8443/ui/#/settings',
   );
   assert.equal(secureSetup({ browser: 'ios', secure: true, access, location }), null);
   assert.equal(secureSetup({ browser: 'ios', secure: false, access: undefined, location }), null);
+});
+
+test('secure hostname keeps a covered host and falls back to a covered home-network name', () => {
+  assert.equal(secureHostname('[fd00::1]'), 'fd00::1');
+  assert.equal(secureHostname('Studio.local', ['studio.local']), 'studio.local');
+  assert.equal(
+    secureHostname('nas.lan', ['localhost', '127.0.0.1', '::1', '10.0.0.4']),
+    '10.0.0.4',
+  );
+  assert.equal(secureHostname('nas.lan', ['localhost', '::1', 'fd00::4']), 'fd00::4');
+  assert.equal(secureHostname('nas.lan', ['localhost']), 'nas.lan');
 });

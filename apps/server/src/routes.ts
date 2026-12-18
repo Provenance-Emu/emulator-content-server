@@ -364,6 +364,7 @@ export function registerRoutes(
               profilePath: SECURE_PROFILE_PATH,
               certificatePath: SECURE_CERTIFICATE_PATH,
               fingerprint: context.secureAccess.material().authorityFingerprint,
+              names: context.secureAccess.material().names,
             },
           }
         : {}),

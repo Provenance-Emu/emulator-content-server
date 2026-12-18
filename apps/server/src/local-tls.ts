@@ -22,9 +22,10 @@ import { join } from 'node:path';
  * for `joes-mac.local`, so the server makes its own authority, the owner trusts it once per
  * device, and every certificate after that is issued here without asking anyone.
  *
- * The authority is name-constrained to `.local`, `localhost`, and the private, link-local, and
- * VPN address ranges. A device that trusts it therefore cannot be shown a forged certificate for
- * a public site even if the authority's key leaks. The key never leaves the data directory and is
+ * The authority carries name constraints for `.local`, `localhost`, and the private, link-local,
+ * and VPN address ranges. The extension is non-critical, so enforcement is up to each client: a
+ * client that enforces it will not accept a forged certificate for a public site even if the
+ * authority's key leaks. The key never leaves the data directory and is
  * written owner-only.
  */
 
@@ -59,6 +60,8 @@ export interface LocalTlsMaterial {
   /** SHA-256 of the authority certificate, upper-case hex with colons, as Apple shows it. */
   authorityFingerprint: string;
   authorityName: string;
+  /** True when the stored authority could not be used and a new one was made this call. */
+  authorityReplaced: boolean;
   /** DNS names and addresses the server certificate covers. */
   names: string[];
 }
@@ -154,7 +157,8 @@ export async function ensureLocalTls(
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const authority = await loadOrCreateAuthority(directory, label, now);
   const wanted = [...names.dns.map((name) => `DNS:${name}`), ...names.ips.map((ip) => `IP:${ip}`)];
-  let leaf = await readPair(directory, 'server');
+  const stored = await readPair(directory, 'server');
+  let leaf: Pair | null = stored.status === 'ok' ? stored : null;
   if (!leaf || !leafStillGood(leaf.cert, authority.cert, wanted, now)) {
     leaf = issueServerCertificate(authority, names, now);
     await writePair(directory, 'server', leaf.keyPem, leaf.cert.toString());
@@ -165,6 +169,7 @@ export async function ensureLocalTls(
     authorityDer: authority.cert.raw,
     authorityFingerprint: authority.cert.fingerprint256,
     authorityName: authority.name,
+    authorityReplaced: authority.replaced,
     names: wanted.map((name) => name.replace(/^(?:DNS|IP):/, '')),
   };
 }
@@ -177,20 +182,37 @@ interface Pair {
 
 interface Authority extends Pair {
   name: string;
+  /** True when unusable authority files were set aside and a new authority was made. */
+  replaced: boolean;
 }
 
-async function readPair(directory: string, name: string): Promise<Pair | null> {
+/** Why a stored pair could not be used: absent, or present but not a matching key and certificate. */
+type PairState = { status: 'missing' } | { status: 'unusable' } | ({ status: 'ok' } & Pair);
+
+/**
+ * Reads a key and certificate. Only a file that does not exist counts as missing; any other read
+ * error (permissions, too many open files) is thrown, so a passing fault never looks like a
+ * first start and never replaces an authority that devices already trust.
+ */
+async function readPair(directory: string, name: string): Promise<PairState> {
+  let keyPem: string;
+  let certPem: string;
   try {
-    const [keyPem, certPem] = await Promise.all([
+    [keyPem, certPem] = await Promise.all([
       readFile(join(directory, `${name}-key.pem`), 'utf8'),
       readFile(join(directory, `${name}.pem`), 'utf8'),
     ]);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { status: 'missing' };
+    throw error;
+  }
+  try {
     const key = createPrivateKey(keyPem);
     const cert = new X509Certificate(certPem);
-    if (!cert.checkPrivateKey(key)) return null;
-    return { keyPem, key, cert };
+    if (!cert.checkPrivateKey(key)) return { status: 'unusable' };
+    return { status: 'ok', keyPem, key, cert };
   } catch {
-    return null;
+    return { status: 'unusable' };
   }
 }
 
@@ -213,7 +235,13 @@ async function loadOrCreateAuthority(
   now: Date,
 ): Promise<Authority> {
   const existing = await readPair(directory, 'authority');
-  if (existing?.cert.ca) return { ...existing, name: commonName(existing.cert) };
+  if (existing.status === 'ok' && existing.cert.ca) {
+    return { ...existing, name: commonName(existing.cert), replaced: false };
+  }
+  // Files that are there but unreadable as an authority are kept aside, never overwritten, so an
+  // owner can put them back; the caller logs that devices must trust the new authority.
+  const replaced = existing.status !== 'missing';
+  if (replaced) await setAside(directory, 'authority', now);
   const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
   const name = `${cleanLabel(label)} local authority ${randomBytes(3).toString('hex')}`;
   const subject = distinguishedName(name);
@@ -231,8 +259,8 @@ async function loadOrCreateAuthority(
       extension(OID.basicConstraints, true, sequence(boolean(true), integer(Buffer.from([0])))),
       extension(OID.keyUsage, true, keyUsage({ keyCertSign: true, cRLSign: true })),
       extension(OID.subjectKeyIdentifier, false, octetString(keyId)),
-      // Non-critical so a client that does not understand constraints still accepts the chain;
-      // every major browser and Apple's trust evaluation enforce it.
+      // Non-critical so a client that does not understand constraints still accepts the chain.
+      // Enforcement is therefore up to the client; see docs/operations/secure-address.md.
       extension(OID.nameConstraints, false, nameConstraints()),
     ],
     signer: privateKey,
@@ -240,7 +268,18 @@ async function loadOrCreateAuthority(
   const cert = new X509Certificate(der);
   const keyPem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
   await writePair(directory, 'authority', keyPem, cert.toString());
-  return { keyPem, key: privateKey, cert, name };
+  return { keyPem, key: privateKey, cert, name, replaced };
+}
+
+async function setAside(directory: string, name: string, now: Date) {
+  const stamp = now.toISOString().replace(/[:.]/g, '-');
+  for (const file of [`${name}-key.pem`, `${name}.pem`]) {
+    try {
+      await rename(join(directory, file), join(directory, `${file}.${stamp}.bak`));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+  }
 }
 
 function cleanLabel(label: string): string {
@@ -366,7 +405,7 @@ ${data}
     </dict>
   </array>
   <key>PayloadDescription</key>
-  <string>Trusts certificates this Emulation Server issues for .local names and home-network addresses only. It cannot vouch for any public website.</string>
+  <string>Trusts certificates this Emulation Server issues for its .local names and home-network addresses. The authority is limited to those names on devices that enforce name constraints.</string>
   <key>PayloadDisplayName</key>
   <string>${name}</string>
   <key>PayloadIdentifier</key>

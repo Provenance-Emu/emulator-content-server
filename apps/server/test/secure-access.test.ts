@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { X509Certificate } from 'node:crypto';
-import { mkdtemp, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { request as httpsRequest } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { openServer } from '../src/index.js';
 import { ensureLocalTls, permittedAddress } from '../src/local-tls.js';
+import { cookieToken } from '../src/secure-access.js';
 
 const names = { dns: ['localhost', 'studio.local'], ips: ['127.0.0.1', '::1', '192.168.1.50'] };
 
@@ -151,7 +152,9 @@ test('the secure address serves the same app and the plain port only redirects t
       },
     );
     assert.notEqual(answer.status, 0);
-    assert.match(answer.cookie ?? '', /^ecs-secure=1;/);
+    const token = cookieToken(capabilities.secureAccess.fingerprint);
+    assert.match(token, /^[0-9a-f]{16}$/);
+    assert.ok((answer.cookie ?? '').startsWith(`ecs-secure=${token};`));
 
     const page = (headers: Record<string, string>, remoteAddress = '192.168.1.20', url = '/ui/') =>
       server.app.inject({
@@ -160,30 +163,64 @@ test('the secure address serves the same app and the plain port only redirects t
         remoteAddress,
         headers: { host: 'localhost:8473', accept: 'text/html', ...headers },
       });
-    const moved = await page({ cookie: 'ecs-secure=1' });
+    const cookie = `ecs-secure=${token}`;
+    const moved = await page({ cookie });
     assert.equal(moved.statusCode, 307);
     assert.equal(moved.headers.location, `https://localhost:${secure.port}/ui/`);
     // Never a browser that has not opened the secure address yet.
     assert.notEqual((await page({})).statusCode, 307);
     // Never the server's own computer, which is already secure at http://localhost.
-    assert.notEqual((await page({ cookie: 'ecs-secure=1' }, '127.0.0.1')).statusCode, 307);
+    assert.notEqual((await page({ cookie }, '127.0.0.1')).statusCode, 307);
     // Never a host name the certificate does not cover.
-    assert.notEqual(
-      (await page({ cookie: 'ecs-secure=1', host: 'elsewhere.example:8473' })).statusCode,
-      307,
-    );
+    assert.notEqual((await page({ cookie, host: 'elsewhere.example:8473' })).statusCode, 307);
+    // Never a cookie set under an earlier authority.
+    assert.notEqual((await page({ cookie: 'ecs-secure=1' })).statusCode, 307);
+    assert.notEqual((await page({ cookie: 'ecs-secure=0123456789abcdef' })).statusCode, 307);
+    // ?plain=1 stays on the plain address and clears the cookie.
+    const plain = await page({ cookie }, '192.168.1.20', '/ui/?plain=1');
+    assert.notEqual(plain.statusCode, 307);
+    assert.match(String(plain.headers['set-cookie'] ?? ''), /^ecs-secure=; .*Max-Age=0/);
     // Never the API, whatever the client sends.
     assert.notEqual(
-      (await page({ cookie: 'ecs-secure=1' }, '192.168.1.20', '/api/v1/capabilities')).statusCode,
+      (await page({ cookie }, '192.168.1.20', '/api/v1/capabilities')).statusCode,
       307,
     );
     // Never a script or image fetch from an older page.
-    assert.notEqual(
-      (await page({ cookie: 'ecs-secure=1', 'sec-fetch-mode': 'no-cors' })).statusCode,
-      307,
-    );
+    assert.notEqual((await page({ cookie, 'sec-fetch-mode': 'no-cors' })).statusCode, 307);
   } finally {
     await server.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('an unusable stored authority is set aside, never overwritten, and a read error is not a first start', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'ecs-tls-'));
+  try {
+    const now = new Date('2026-12-18T12:00:00Z');
+    const first = await ensureLocalTls(dir, 'Den Server', names, now);
+    assert.equal(first.authorityReplaced, false);
+    assert.equal((await ensureLocalTls(dir, 'Den Server', names, now)).authorityReplaced, false);
+
+    // A read that fails for any reason but a missing file (here, a directory in the key's
+    // place) is an error, not a first start: the authority files stay as they are.
+    const key = join(dir, 'tls', 'authority-key.pem');
+    const keyPem = await readFile(key, 'utf8');
+    await rm(key);
+    await mkdir(key);
+    await assert.rejects(ensureLocalTls(dir, 'Den Server', names, now), { code: 'EISDIR' });
+    await rm(key, { recursive: true });
+    await writeFile(key, keyPem, { mode: 0o600 });
+    const kept = await ensureLocalTls(dir, 'Den Server', names, now);
+    assert.equal(kept.authorityFingerprint, first.authorityFingerprint);
+
+    await writeFile(join(dir, 'tls', 'authority.pem'), 'not a certificate');
+    const next = await ensureLocalTls(dir, 'Den Server', names, now);
+    assert.equal(next.authorityReplaced, true);
+    assert.notEqual(next.authorityFingerprint, first.authorityFingerprint);
+    const files = await readdir(join(dir, 'tls'));
+    assert.ok(files.some((file) => /^authority-key\.pem\..+\.bak$/.test(file)));
+    assert.ok(files.some((file) => /^authority\.pem\..+\.bak$/.test(file)));
+  } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });
