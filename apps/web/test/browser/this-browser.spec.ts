@@ -12,7 +12,7 @@ test('the sidebar leads to install steps and a plain account of what this browse
   // Headless Chromium makes no install offer, so the page gives the menu steps.
   await expect(install.getByRole('listitem').first()).toHaveText('Open the browser menu.');
   await expect(page.getByRole('heading', { name: 'Turn on more', exact: true })).toBeVisible();
-  await page.getByText('Everything this browser offers', { exact: true }).click();
+  await expect(page.getByText('Everything this browser offers', { exact: true })).toBeVisible();
   await expect(page.getByText('Game controllers', { exact: true })).toBeVisible();
   await expect(page.locator('link[rel="manifest"]')).toHaveAttribute(
     'href',
@@ -70,4 +70,19 @@ test.describe('on an iPhone', () => {
     );
     await page.screenshot({ path: testInfo.outputPath('this-browser-phone.png'), fullPage: true });
   });
+});
+
+test('the isolated feature check runs without a game and remembers device preferences', async ({
+  page,
+  fixture,
+}) => {
+  await signIn(page, fixture);
+  await page.goto(`${fixture.origin}/ui/?settings=browser`);
+  const toggle = page.getByRole('switch', { name: /Allow large discs/ });
+  await toggle.uncheck();
+  await page.getByRole('link', { name: /Check features on the isolated/ }).click();
+  await expect(page.getByRole('heading', { name: 'Player feature check' })).toBeVisible();
+  await expect(toggle).not.toBeChecked();
+  await expect(page.getByText('WebAssembly threads').locator('..')).toContainText('Supported');
+  await expect(page.getByText('SIMD', { exact: true }).locator('..')).toContainText('Supported');
 });

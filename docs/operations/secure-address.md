@@ -16,14 +16,24 @@ Moving from `http` to `https` is a new origin to the browser, so you sign in onc
 
 Dolphin's isolated player still runs only in a browser on the server's own computer. Opened at `https://localhost:8443`, its companion listener uses `https://127.0.0.1:<random port>` with the same certificate (which covers `127.0.0.1`), because an `https` page cannot frame an `http` one.
 
+## Share only HTTPS with Safari
+
+For a server that listens on loopback, add `--https-host 192.168.1.20` to the existing `ecs serve` or `ecs service install` arguments. Substitute the server computer’s private IPv4 address. Finish owner setup first and review the network access policy. The HTTPS port serves the entire server under that policy, including any password-free LAN browsing. HTTP stays on loopback. A DHCP address change requires updating the flag.
+
+1. On the server computer, open `http://127.0.0.1:8473/setup/secure-access.mobileconfig` and AirDrop the downloaded profile to the iPhone or iPad. Adjust the port for a custom installation.
+2. Check the fingerprint against the server computer before trusting the profile. Follow the iPhone trust steps below.
+3. Open `https://192.168.1.20:8443/ui/` with the substituted address and choose **Share › Add to Home Screen**. The desktop library shows the address under **Settings › Safari web app**.
+4. In the installed web app, open **Settings › This browser › Emulation on this device**. The feature check opens `/play/?features` with the player’s isolation headers, without loading a game. The switches permit threaded cores and Flycast discs above 512 MiB (up to 2 GiB) on this origin. Both default to on. Browser support and core requirements still apply. SIMD and Memory64 detection does not change the compiled emulator or grant extra device memory.
+
 ## Options
 
 | Flag | Environment | Effect |
 | --- | --- | --- |
+| `--https-host IP` | `ECS_HTTPS_HOST=IP` | Bind HTTPS to one private IPv4 address alongside loopback HTTP. Incompatible with public mode and disabled HTTPS. |
 | `--https-port N` | `ECS_HTTPS_PORT=N` | Use port N for the secure address. N must differ from `--port`. |
 | `--no-https` | `ECS_HTTPS=0` | Do not open a secure address. |
 
-`ecs service install` records either flag when given.
+`ecs service install` records these flags when given.
 
 There is no option to add names to the certificate. It covers only what the server finds on the computer it runs on: `localhost`, that computer's host name as a `.local` name, and the home-network addresses of its own network interfaces.
 

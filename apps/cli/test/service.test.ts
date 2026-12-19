@@ -6,6 +6,7 @@ import test from 'node:test';
 import {
   DEFAULT_HTTPS_PORT,
   FALLBACK_HTTPS_PORT,
+  privateHttpsHost,
   selectHttpsPort,
 } from '../src/https-port-options.js';
 import { appendRotatingLog } from '../src/log.js';
@@ -349,4 +350,22 @@ test('the secure address never takes the plain port', () => {
   assert.equal(selectHttpsPort({ ...lan, port: 8473, disabled: true }), null);
   assert.equal(selectHttpsPort({ ...lan, host: '127.0.0.1', port: 8473 }), null);
   assert.equal(selectHttpsPort({ ...lan, port: 8473, publicInternet: true }), null);
+});
+
+test('HTTPS alone can use a private interface without moving the plain service', async () => {
+  const host = '127.0.0.1';
+  const httpsHost = privateHttpsHost('192.168.1.20', host, false, false);
+  const base = { ...spec('/home/me', '/data', 'linux'), host, httpsHost };
+  const args = serveArguments(base);
+  assert.equal(args[args.indexOf('--host') + 1], host);
+  assert.equal(args[args.indexOf('--https-host') + 1], httpsHost);
+  for (const address of ['', '0.0.0.0', '172.32.0.1', '192.168.0.999', 'localhost', '8.8.8.8'])
+    assert.throws(() => privateHttpsHost(address, host, false, false), /private IPv4/);
+  assert.throws(() => privateHttpsHost(httpsHost, host, true, false), /loopback/);
+  assert.throws(() => privateHttpsHost(httpsHost, host, false, true), /loopback/);
+  assert.throws(() => privateHttpsHost(httpsHost, '0.0.0.0', false, false), /loopback/);
+  await assert.rejects(
+    installService({ ...base, bootstrapped: false, allowLan: false }),
+    /bootstrap/,
+  );
 });

@@ -1,4 +1,5 @@
 import type { Item, Manifest, ManifestFile, SourceFile } from '@ecs/client';
+import { checkEmulationOptions } from '../lib/emulation-preferences.js';
 import {
   archiveContentExtensions,
   extractPlayerSevenZip,
@@ -123,6 +124,7 @@ export async function preparePlayer(
     : await client.playerCore();
   if (!core) throw new Error('Selected emulator profile is unavailable'); // Access gate before any operator code.
   validateProfile(core);
+  checkEmulationOptions(core.runtime);
   if (options.expectedProfile && profileIdentity(options.expectedProfile) !== profileIdentity(core))
     throw new Error('Emulator profile changed; reload before starting');
   const item = selection.itemId
@@ -203,6 +205,7 @@ export async function preparePlayer(
       if (!file || !supportsContentName(core, file.relativePath))
         throw new Error('Select a game file supported by this emulator');
       contentExtension = file.relativePath.split('.').at(-1)?.toLowerCase() ?? '';
+      if (readsInPieces(core.id, file.relativePath)) checkEmulationOptions(core.runtime, file.size);
       bounded(
         file.size,
         ['cue', 'gdi'].includes(contentExtension)
@@ -273,6 +276,7 @@ export async function preparePlayer(
       )
         throw new Error('Select an explicit target in the source library and system');
       contentExtension = source.name.split('.').at(-1)?.toLowerCase() ?? '';
+      if (readsInPieces(core.id, source.name)) checkEmulationOptions(core.runtime, source.size);
       bounded(
         source.size,
         ['cue', 'gdi'].includes(contentExtension)

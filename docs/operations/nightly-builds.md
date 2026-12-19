@@ -74,6 +74,8 @@ A nightly whose jobs fail or are cancelled, for example because no Mac runner wa
 
 ### Desktop updates on every platform
 
+Open **Status and settings** from the tray or **Settings › Updates** in the desktop library. **Check and install now** starts the same native updater as the hourly check, even when the content server is offline. The display shows the installed build, channel, last completed check, and whether a failure occurred during the feed check, download, signature verification, or installation. Failed checks retry in ten minutes. A successful update restarts the app. Server update settings are separate.
+
 Once the update key below is set, each desktop build updates itself on macOS, on Windows, and from a Linux AppImage. A nightly follows the nightly builds; a build made for a tagged release follows the newest tagged release, and takes a pre-release only when it is one itself. The app checks at launch and hourly, verifies the download against the public key built into it, installs it, and relaunches. On Windows the installer runs briefly. A Linux DEB install does not update itself; use the package from the downloads page. A build made without the key behaves as described above.
 
 The publishing job attaches `desktop-update.json` to the release. It lists, for each platform, the file to download and its signature (`scripts/desktop-update-manifest.mjs`). On macOS the file is the notarized app as `ecs-desktop-macos-arm64.app.tar.gz`.

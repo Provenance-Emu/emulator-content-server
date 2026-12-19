@@ -5,4 +5,8 @@ import './player.css';
 
 const target = document.getElementById('app');
 if (!target) throw new Error('The player mount point is missing');
-mount(Player, { target });
+if (location.search === '?features') {
+  void import('../PlayerFeatures.svelte').then(({ default: page }) => mount(page, { target }));
+} else {
+  mount(Player, { target });
+}

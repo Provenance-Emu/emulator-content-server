@@ -1,3 +1,5 @@
+import { isIPv4 } from 'node:net';
+
 /** HTTPS for browsers on the home network, beside the plain port the apps use. */
 export const DEFAULT_HTTPS_PORT = 8443;
 /** Used instead when the plain port was moved onto the default HTTPS port. */
@@ -33,5 +35,19 @@ export function selectHttpsPort(input: {
 }
 
 function isLoopbackHost(host: string): boolean {
-  return host === 'localhost' || host === '::1' || /^127\./.test(host);
+  return host === 'localhost' || host === '::1' || (isIPv4(host) && host.startsWith('127.'));
+}
+
+/** Opt in to HTTPS on one LAN interface while keeping the main port local. */
+export function privateHttpsHost(
+  address: string,
+  host: string,
+  publicInternet: boolean,
+  disabled: boolean,
+): string {
+  if (publicInternet || disabled || !isLoopbackHost(host))
+    throw new Error('--https-host requires a loopback HTTP host without --public or --no-https');
+  if (!isIPv4(address) || !/^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)/.test(address))
+    throw new Error('--https-host requires a private IPv4 address on this computer');
+  return address;
 }

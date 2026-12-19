@@ -2,6 +2,8 @@
   import Status from '@ecs/web/Status.svelte';
   import type { Readable } from 'svelte/store';
   import type { DesktopSelection } from './lib/application';
+  import DesktopUpdates from './DesktopUpdates.svelte';
+  import { insideTauri } from './lib/tray';
   import Access from './Access.svelte';
   import {
     canRepair,
@@ -151,6 +153,8 @@
       {/if}
     {/if}
   </section>
+
+  {#if insideTauri()}<DesktopUpdates />{/if}
 
   {#if installCliTools}
     <section>

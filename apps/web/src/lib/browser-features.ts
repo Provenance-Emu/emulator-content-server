@@ -154,7 +154,7 @@ export const FEATURES: readonly Feature[] = [
   {
     id: 'wasm.memory64',
     group: 'Emulation',
-    label: 'Games larger than 4 GB in memory',
+    label: '64-bit WebAssembly memory (Memory64)',
     use: '',
     detect: (s) => wasm(s, 'memory64'),
   },

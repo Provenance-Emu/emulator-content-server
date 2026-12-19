@@ -117,6 +117,7 @@ test('the secure address serves the same app and the plain port only redirects t
       await server.app.inject({ method: 'GET', url: '/api/v1/capabilities' })
     ).json();
     assert.equal(capabilities.secureAccess.port, secure.port);
+    assert.deepEqual(capabilities.secureAccess.names, ['127.0.0.1']);
     assert.equal(capabilities.secureAccess.profilePath, '/setup/secure-access.mobileconfig');
     assert.match(capabilities.secureAccess.fingerprint, /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/);
 

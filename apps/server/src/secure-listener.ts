@@ -7,6 +7,8 @@ const REFRESH_MS = 10 * 60_000;
 
 export interface SecureListener {
   port: number;
+  /** Addresses this listener can actually serve, limited to its bound interface. */
+  names(): string[];
   material(): LocalTlsMaterial;
   close(): Promise<void>;
 }
@@ -79,6 +81,10 @@ export async function holdSecureListener(
   timer.unref();
   return {
     port,
+    names: () => {
+      const host = options.host.replace(/^\[|\]$/g, '').toLowerCase();
+      return material.names.includes(host) ? [host] : material.names;
+    },
     material: () => material,
     close: () =>
       new Promise((resolve) => {

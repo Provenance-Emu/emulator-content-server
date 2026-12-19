@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import EmulationSettings from './EmulationSettings.svelte';
   import Icon from './components/Icon.svelte';
   import InlineNotice from './components/InlineNotice.svelte';
   import { browserFeatures } from './lib/browser-features';
@@ -22,7 +23,7 @@
   const missing = features.list()
     .filter(feature => !feature.available && feature.group !== 'Layout')
     .map(feature => ({ ...feature, help: abilityHelp(feature.id, { browser, secure }) }));
-  const fixable = missing.filter(feature => feature.help && feature.help.kind !== 'elsewhere');
+  const fixable = missing.filter(feature => feature.help?.kind === 'switch' && !['wasm.simd', 'wasm.relaxedSimd', 'wasm.memory64'].includes(feature.id));
   const groups = ['Emulation', 'Graphics', 'Storage', 'Controllers', 'Sound', 'Screen', 'Layout'] as const;
 
   const setup = $derived(secureSetup({ browser, secure, access: secureAccess, location: scope.location }));
@@ -58,6 +59,7 @@
 {#if setup}<section aria-labelledby="browser-secure-heading">
   <h2 id="browser-secure-heading">Secure address</h2>
   <p class="dim">This server also answers at a secure https address on your network. Trust its certificate once on this device, then open the secure address. You sign in again there.</p>
+  <p>Before trusting the profile, compare its fingerprint with the one on the server computer.</p>
   <ol class="browser-steps">
     <li><a href={setup.profile} download>{setup.profileLabel}</a></li>
     {#each setup.steps as step}<li>{step}</li>{/each}
@@ -100,6 +102,8 @@
   {/if}
 </section>{/if}
 
+<EmulationSettings />
+
 <section aria-labelledby="browser-more-heading">
   <h2 id="browser-more-heading">Turn on more</h2>
   {#if !secure}<InlineNotice>This address starts with http. Browsers hold back several abilities until the server is opened at an https address, or on the computer it runs on at http://localhost.</InlineNotice>{/if}
@@ -109,7 +113,7 @@
       <li><strong>{feature.label}</strong>{#if feature.use}{' '}<span class="dim">· {feature.use}</span>{/if}<p>{feature.help?.text}</p></li>
     {/each}</ul>
   {:else}
-    <p class="dim">Nothing that this browser can switch on is missing.</p>
+    <p class="dim">No other browser switches to check.</p>
   {/if}
   <details class="browser-everything" open>
     <summary>Everything this browser offers</summary>

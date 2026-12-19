@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "desktop-update",
+  "description": "Read or wake the signed updater from the bundled windows.",
+  "windows": ["library", "status"],
+  "permissions": ["allow-desktop-update-status"]
+}

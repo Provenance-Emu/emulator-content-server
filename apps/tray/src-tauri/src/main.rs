@@ -476,6 +476,7 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            app_update::desktop_update_status,
             service_status,
             service_start,
             service_stop,

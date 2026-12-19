@@ -22,6 +22,7 @@
   import IcloudSaves from './IcloudSaves.svelte';
   import Trash from './Trash.svelte';
   import ServerUpdateSettings from './ServerUpdateSettings.svelte';
+  import SafariSetup from './SafariSetup.svelte';
   import BrowserSettings from './BrowserSettings.svelte';
 
   let {
@@ -64,8 +65,7 @@
       : section.id === 'icloud' ? appState.owner && appState.hasSession && appState.capabilities?.features.icloudSaves === true
       : section.id === 'trash' ? appState.owner || appState.hasSession
       : section.id === 'updates' ? desktopUpdates || (appState.owner && appState.hasSession && updates)
-      // The desktop app is already installed and its window is not a browser to configure.
-      : section.id === 'browser' ? !desktopUpdates
+      : section.id === 'browser' ? !desktopUpdates || appState.owner
       : appState.owner || section.id === 'status',
   ));
   const active = $derived(visibleSections.some(section => section.id === selected) ? selected : 'status');
@@ -90,7 +90,7 @@
     <label class="settings-section-picker">
       Settings section
       <select value={active} onchange={event => choose(event.currentTarget.value)}>
-        {#each visibleSections as section}<option value={section.id}>{section.label}</option>{/each}
+        {#each visibleSections as section}<option value={section.id}>{section.id === 'browser' && desktopUpdates ? 'Safari web app' : section.label}</option>{/each}
       </select>
     </label>
     <nav class="settings-navigation ui-navigation" aria-label="Settings">
@@ -102,7 +102,7 @@
             type="button"
             aria-current={active === section.id ? 'page' : undefined}
             onclick={() => choose(section.id)}
-          >{section.label}{#if section.id === 'updates' && $updates?.status?.available}<span class="dim"> · Update available</span>{/if}</button>{/each}
+          >{section.id === 'browser' && desktopUpdates ? 'Safari web app' : section.label}{#if section.id === 'updates' && $updates?.status?.available}<span class="dim"> · Update available</span>{/if}</button>{/each}
         </div>{/if}
       {/each}
     </nav>
@@ -145,7 +145,11 @@
     {:else if appState.owner && active === 'activity'}
       <h1>Activity</h1>
       <Audit {client} {noted} />
-    {:else if active === 'browser'}<BrowserSettings secureAccess={appState.capabilities?.secureAccess} />
+    {:else if active === 'browser'}
+      {#if desktopUpdates || (appState.owner && ['localhost', '127.0.0.1', '[::1]'].includes(globalThis.location?.hostname))}
+        <SafariSetup access={appState.capabilities?.secureAccess} origin={context.origin} />
+      {/if}
+      {#if !desktopUpdates}<BrowserSettings secureAccess={appState.capabilities?.secureAccess} />{/if}
     {:else if active === 'updates'}<h1>Updates</h1>
       {#if desktopUpdates}{@render desktopUpdates()}{/if}
       {#if updates && appState.owner && appState.hasSession}<ServerUpdateSettings {updates} />{/if}

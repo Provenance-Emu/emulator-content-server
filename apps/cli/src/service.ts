@@ -31,6 +31,7 @@ export interface ServiceSpec {
   tlsTerminated: boolean;
   /** Absent: the default. Null: `--no-https`. A number: `--https-port`. */
   httpsPort?: number | null;
+  httpsHost?: string;
   bootstrapped: boolean;
   uid: number;
 }
@@ -87,6 +88,7 @@ export function serveArguments(spec: ServiceSpec): string[] {
   if (spec.allowLan) args.push('--allow-lan');
   if (spec.publicInternet) args.push('--public');
   if (spec.tlsTerminated) args.push('--tls-terminated');
+  if (spec.httpsHost) args.push('--https-host', spec.httpsHost);
   if (spec.httpsPort === null) args.push('--no-https');
   else if (spec.httpsPort !== undefined) args.push('--https-port', String(spec.httpsPort));
   return args;
@@ -129,7 +131,7 @@ export async function installService(
   onlyIfAbsent = false,
 ): Promise<void> {
   assertListenPolicy({
-    host: spec.host,
+    host: spec.httpsHost ?? spec.host,
     bootstrapped: spec.bootstrapped,
     allowUnconfiguredLan: spec.allowLan,
     publicInternet: spec.publicInternet,

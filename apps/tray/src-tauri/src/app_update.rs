@@ -4,7 +4,8 @@
 //! what it finds, and restarts. The key, the channel, and the commit are fixed at build time,
 //! so a development build, or one made without the key, never updates itself.
 use semver::Version;
-use std::time::Duration;
+use std::sync::{Condvar, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri_plugin_updater::UpdaterExt;
 
 const REPOSITORY: &str = "Provenance-Emu/emulator-content-server";
@@ -39,6 +40,10 @@ fn channel(key: Option<&str>, channel: Option<&str>, commit: Option<&str>) -> Op
 
 /// Whether this build updates itself. When it does not, the caller leaves the plugin out.
 pub fn enabled() -> bool {
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("APPIMAGE").is_none() {
+        return false; // DEB installs are managed by the package manager.
+    }
     channel(KEY, CHANNEL, COMMIT).is_some()
 }
 
@@ -107,12 +112,13 @@ async fn install(app: &tauri::AppHandle, channel: Channel) -> Result<bool, Strin
         }
         Channel::Release => match release_manifest(&releases().await?, &installed) {
             Some(url) => url,
-            None => return Ok(false),
+            None => return Err("No compatible release manifest".into()),
         },
     };
     let endpoint = endpoint.parse().map_err(|_| "invalid manifest address")?;
     let mut builder = app
         .updater_builder()
+        .timeout(Duration::from_secs(180))
         .endpoints(vec![endpoint])
         .map_err(|error| error.to_string())?;
     builder = match channel {
@@ -130,11 +136,68 @@ async fn install(app: &tauri::AppHandle, channel: Channel) -> Result<bool, Strin
         return Ok(false);
     };
     // The download is checked against the key built into this app before anything is replaced.
-    update
-        .download_and_install(|_, _| {}, || {})
+    set_phase("downloading");
+    let bytes = update
+        .download(|_, _| {}, || set_phase("verifying"))
         .await
         .map_err(|error| error.to_string())?;
+    set_phase("installing");
+    update.install(bytes).map_err(|error| error.to_string())?;
     Ok(true)
+}
+
+// The timer and the library window wake the same worker. Never run two installers.
+#[derive(Clone, Copy)]
+struct State {
+    phase: &'static str,
+    checked: Option<u64>,
+    failed_at: Option<&'static str>,
+}
+
+impl State {
+    fn request(&mut self) -> bool {
+        if !matches!(self.phase, "current" | "failed") {
+            return false;
+        }
+        self.failed_at = None;
+        self.phase = "checking";
+        true
+    }
+}
+
+static STATE: Mutex<State> = Mutex::new(State {
+    phase: "checking",
+    checked: None,
+    failed_at: None,
+});
+static WAKE: Condvar = Condvar::new();
+
+fn set_phase(phase: &'static str) {
+    STATE.lock().unwrap().phase = phase;
+}
+
+#[tauri::command]
+pub fn desktop_update_status(
+    window: tauri::WebviewWindow,
+    check: bool,
+) -> Result<serde_json::Value, String> {
+    super::require_library_window(&window).or_else(|_| super::require_status_window(&window))?;
+    let channel = if cfg!(debug_assertions) || !enabled() {
+        None
+    } else {
+        channel(KEY, CHANNEL, COMMIT)
+    };
+    let mut state = STATE.lock().unwrap();
+    if check && channel.is_some() && state.request() {
+        WAKE.notify_one();
+    }
+    Ok(serde_json::json!({
+        "channel": match channel {Some(Channel::Nightly)=>"nightly",Some(Channel::Release)=>"release",None=>"disabled"},
+        "installed": RELEASE.filter(|tag| !tag.is_empty()).or(COMMIT),
+        "phase": if channel.is_some() {state.phase} else {"disabled"},
+        "checked": state.checked,
+        "failedAt": state.failed_at,
+    }))
 }
 
 pub fn start(app: tauri::AppHandle) {
@@ -142,15 +205,31 @@ pub fn start(app: tauri::AppHandle) {
         return;
     };
     std::thread::spawn(move || loop {
-        match tauri::async_runtime::block_on(install(&app, channel)) {
-            Ok(true) => {
-                app.request_restart();
-                return;
-            }
-            Ok(false) => {}
-            Err(message) => eprintln!("Desktop update: {message}"),
+        let result = tauri::async_runtime::block_on(install(&app, channel));
+        if matches!(result, Ok(true)) {
+            set_phase("restarting");
+            app.request_restart();
+            return;
         }
-        std::thread::sleep(Duration::from_secs(3600));
+        let mut state = STATE.lock().unwrap();
+        state.checked = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .ok()
+            .map(|v| v.as_secs());
+        // Avoid forwarding transport errors (which may include signed URLs) to the webview.
+        let delay = if result.is_err() {
+            state.failed_at = Some(state.phase);
+            state.phase = "failed";
+            600
+        } else {
+            state.phase = "current";
+            3600
+        };
+        let (mut state, _) = WAKE
+            .wait_timeout_while(state, Duration::from_secs(delay), |s| s.phase != "checking")
+            .unwrap();
+        state.failed_at = None;
+        state.phase = "checking";
     });
 }
 
@@ -158,6 +237,27 @@ pub fn start(app: tauri::AppHandle) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn manual_checks_only_wake_an_idle_worker() {
+        for phase in [
+            "failed",
+            "current",
+            "checking",
+            "downloading",
+            "verifying",
+            "installing",
+            "restarting",
+        ] {
+            let mut state = State {
+                phase,
+                checked: None,
+                failed_at: None,
+            };
+            assert_eq!(state.request(), matches!(phase, "failed" | "current"));
+            assert!(!state.request());
+        }
+    }
 
     const COMMIT_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     const COMMIT_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";

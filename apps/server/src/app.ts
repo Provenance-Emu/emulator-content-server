@@ -244,7 +244,7 @@ export async function openServer(options: OpenServerOptions): Promise<{
       const secure = context.secureAccess;
       if (!secure) return null;
       return {
-        ...secureAddressNames(secure.material().names, secureHost),
+        ...secureAddressNames(secure.names(), secureHost),
         port: secure.port,
         fingerprint: secure.material().authorityFingerprint,
       };

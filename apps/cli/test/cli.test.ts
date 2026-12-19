@@ -95,6 +95,19 @@ test('roots are saved, listed, and removed through the CLI', async () => {
   }
 });
 
+test('a separate secure address must be private and leave the HTTP port local', () => {
+  for (const args of [
+    ['serve', '--https-host'],
+    ['serve', '--https-host', '0.0.0.0'],
+    ['serve', '--https-host', '192.168.1.5', '--host', '0.0.0.0'],
+    ['serve', '--https-host', '192.168.1.5', '--no-https'],
+  ]) {
+    const result = run(args);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /--https-host requires/);
+  }
+});
+
 test('a trailing --https-port with no number is refused, not read as the default', () => {
   for (const args of [
     ['serve', '--host', '0.0.0.0', '--https-port'],
