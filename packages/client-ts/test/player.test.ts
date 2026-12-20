@@ -249,8 +249,8 @@ test('profile assets validate fixed routes, declared bounds, and cryptographic h
   await assert.rejects(client().playerProfileAssets('../escape'), /identifier/);
 });
 
-test('a larger installed core catalog accepts 64 unique profiles and rejects 65', async (t) => {
-  let count = 64;
+test('an installed core catalog accepts 91 and up to 256 profiles', async (t) => {
+  let count = 91;
   let defaultInputLayout: unknown;
   const profile = (i: number) => {
     const id = `org.example.core${i}`,
@@ -279,16 +279,18 @@ test('a larger installed core catalog accepts 64 unique profiles and rejects 65'
       defaultProfileId: 'org.example.core0',
     }),
   );
-  assert.equal((await client().playerProfiles()).items.length, 64);
+  assert.equal((await client().playerProfiles()).items.length, count);
   for (const layout of ['compact', 'standard']) {
     defaultInputLayout = layout;
-    assert.equal((await client().playerProfiles()).items.length, 64);
+    assert.equal((await client().playerProfiles()).items.length, count);
   }
   for (const value of [null, true, 'custom', { controls: [] }]) {
     defaultInputLayout = value;
     await assert.rejects(client().playerProfiles(), /player profile/);
   }
   defaultInputLayout = undefined;
-  count = 65;
+  count = 256;
+  assert.equal((await client().playerProfiles()).items.length, 256);
+  count = 257;
   await assert.rejects(client().playerProfiles(), /Invalid player catalog/);
 });
