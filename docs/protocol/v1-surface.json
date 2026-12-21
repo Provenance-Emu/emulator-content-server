@@ -26,6 +26,7 @@
     "GET /api/v1/browse/snapshot",
     "GET /api/v1/capabilities",
     "GET /api/v1/changes",
+    "GET /api/v1/changes/stream",
     "GET /api/v1/device-pairing/requests",
     "GET /api/v1/device-tokens",
     "GET /api/v1/files/:assetId",
@@ -396,10 +397,12 @@
     "FeatureFlags": {
       "properties": [
         "changeFeed",
+        "changeStream",
         "gameCompanions",
         "gameCopySelection",
         "guestGrants",
         "icloudSaves",
+        "indexedBrowse",
         "librarySnapshot",
         "localOwnerSignIn",
         "multiRange",

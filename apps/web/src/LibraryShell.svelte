@@ -380,3 +380,21 @@
   </nav>
 {/snippet}
 <UndoToast toast={undoToast} />
+{#if $application.liveNotice}
+  <div class="live-notice" role="status">{$application.liveNotice}</div>
+{/if}
+
+<style>
+  .live-notice {
+    position: fixed;
+    z-index: 20;
+    bottom: calc(var(--space-4) + env(safe-area-inset-bottom, 0px));
+    right: var(--space-4);
+    padding: var(--space-3) var(--panel-padding);
+    border-radius: var(--radius-dialog);
+    border: var(--border-width) solid var(--color-border-strong);
+    color: var(--color-text);
+    background: var(--color-surface);
+    pointer-events: none;
+  }
+</style>

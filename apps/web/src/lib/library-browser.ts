@@ -5,6 +5,7 @@ import {
   ContentError,
   type LibraryBrowseEntry,
   type LibraryScope,
+  type LibrarySnapshot,
   type SystemCount,
 } from '@ecs/client';
 import { type Readable, writable } from 'svelte/store';
@@ -70,6 +71,7 @@ const key = (entry: LibraryBrowseEntry) => `${entry.entityType}:${entry.id}`;
 export function createLibraryBrowser(
   client: ContentClient,
   scope: LibraryScope | null,
+  indexedBrowse = () => false,
 ): LibraryBrowserController {
   let current: LibraryBrowserState = {
     scope,
@@ -91,12 +93,14 @@ export function createLibraryBrowser(
   let position: ReturnPosition | null = null;
   let epoch = 0;
   let disposed = false;
+  let snapshot: LibrarySnapshot | null = null;
   let pending: Promise<void> | null = null;
   function update(patch: Partial<LibraryBrowserState>) {
     current = { ...current, ...patch };
     store.set(current);
   }
   function clear() {
+    snapshot = null;
     epoch++;
     pending = null;
     batches = 0;
@@ -125,6 +129,10 @@ export function createLibraryBrowser(
     const filters = current.filters;
     update({ loading: !append, loadingMore: append, failure: null, status: null });
     const operation = (async () => {
+      if (append && snapshot) {
+        await Promise.resolve();
+        if (disposed || run !== epoch) return;
+      }
       try {
         const wanted = append ? 1 : Math.max(1, batches);
         let cursor = append ? nextCursor : null;
@@ -136,18 +144,41 @@ export function createLibraryBrowser(
         const isOpen = (entry: LibraryBrowseEntry) =>
           !!open && entry.entityType === open.entityType && entry.id === open.id;
         let found = false;
+        const query = {
+          indexed: true,
+          ...selected,
+          category: filters.category,
+          search: filters.search || undefined,
+          systemId: filters.systemId || undefined,
+          systemIds: filters.systemIds.length ? filters.systemIds : undefined,
+          rootId: filters.rootId || undefined,
+          sort: filters.sort,
+        };
+        // Keep first paint small. Once most of a shelf is visible, replace a chain of
+        // cursor requests with one conditional read. Page locally from that same version.
+        const total = systemCounts.reduce((sum, row) => sum + row.count, 0);
+        const compact =
+          !current.hasMore ||
+          (filters.category === 'games' && total > 0 && total <= current.items.length * 2);
+        if (
+          !append &&
+          indexedBrowse() &&
+          (snapshot || (wanted > 1 && compact && current.items.length <= 5000 && total <= 5000))
+        ) {
+          const response = await client.browseSnapshot(query, snapshot?.version);
+          if (disposed || run !== epoch) return;
+          if (!response && snapshot) return;
+          snapshot = response;
+        }
         do {
-          const result = await client.browse({
-            ...selected,
-            category: filters.category,
-            search: filters.search || undefined,
-            systemId: filters.systemId || undefined,
-            systemIds: filters.systemIds.length ? filters.systemIds : undefined,
-            rootId: filters.rootId || undefined,
-            sort: filters.sort,
-            limit: BATCH,
-            cursor: cursor ?? undefined,
-          });
+          const offset = (append ? current.items.length : 0) + fetched.length;
+          const result = snapshot
+            ? {
+                items: snapshot.items.slice(offset, offset + BATCH),
+                nextCursor: offset + BATCH < snapshot.items.length ? 'local' : null,
+                systemCounts: snapshot.systemCounts,
+              }
+            : await client.browse({ ...query, limit: BATCH, cursor: cursor ?? undefined });
           if (disposed || run !== epoch) return;
           fetched.push(...result.items);
           found ||= result.items.some(isOpen);
@@ -191,6 +222,7 @@ export function createLibraryBrowser(
           error instanceof ContentError &&
           error.problem?.type.endsWith('invalid-cursor') === true;
         if (invalid || status === 401 || status === 403 || status === 404) {
+          snapshot = null;
           nextCursor = null;
           position = null;
           update({
@@ -252,6 +284,7 @@ export function createLibraryBrowser(
         return read(false);
       }
       if (options.clear) {
+        snapshot = null;
         // Access rejection invalidates old requests and bodies without losing the saved query.
         epoch++;
         pending = null;
@@ -259,7 +292,14 @@ export function createLibraryBrowser(
         update({ items: [], active: null });
       }
       if (current.requiresRefresh) return Promise.resolve();
-      return pending ?? read(false);
+      if (!pending) return read(false);
+      const run = epoch;
+      // An edit can land after the in-flight query captured its rows. Only the first
+      // waiting invalidation starts another read, and never across a scope change.
+      return pending.then(() => {
+        if (!disposed && run === epoch && !current.requiresRefresh && !current.status)
+          return read(false);
+      });
     },
     open(entry, saved) {
       if (disposed) return;

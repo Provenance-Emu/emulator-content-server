@@ -60,7 +60,7 @@
     oncreate: () => void;
     onpairdevice: () => void;
   } = $props();
-  const browser = untrack(() => createLibraryBrowser(context.client, null));
+  const browser = untrack(() => createLibraryBrowser(context.client, null, () => get(application).capabilities?.features?.indexedBrowse === true));
   const authEpoch = untrack(() => get(application).authEpoch);
   let bulkOpen = $state(false);
   let disposed = false;
@@ -213,7 +213,9 @@
       }
       if (state.invalidation !== invalidation) {
         invalidation = state.invalidation;
-        void browser.refresh().then(() => {
+        const changed = state.liveScope?.revision === invalidation ? state.liveScope.libraries : null;
+        const selected = get(browser).scope;
+        if (!changed || changed.includes(null) || !selected || !('libraryId' in selected) || changed.includes(selected.libraryId)) void browser.refresh().then(() => {
           if (!disposed && detail) void detail.load();
         });
       }

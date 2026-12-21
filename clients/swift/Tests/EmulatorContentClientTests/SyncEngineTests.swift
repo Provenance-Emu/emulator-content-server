@@ -170,3 +170,22 @@ final class SyncEngineTests: XCTestCase {
         }
     }
 }
+
+extension SyncEngineTests {
+    func testIndexedReadAndConditionalEdit() async throws {
+        let transport = ScriptedTransport([(304, ""), (412, "{}")])
+        let sync = ContentSync(baseURL: base, token: "test", transport: transport)
+        let version = String(repeating: "a", count: 32)
+        let result = try await sync.browseSnapshot(libraryId: "shelf", search: "A+B & C", systemIds: ["nes"], version: version)
+        XCTAssertNil(result)
+        let read = transport.recorded[0]
+        XCTAssertEqual(read.value(forHTTPHeaderField: "If-None-Match"), "W/\"\(version)\"")
+        XCTAssertTrue(read.url!.absoluteString.contains("A%2BB%20%26%20C"))
+        XCTAssertEqual(sync.artworkRequest(sourceId: "a", width: 240).url?.query, "width=240")
+        do {
+            _ = try await sync.renameItem(id: "game", title: "Title", baseRevision: 7)
+            XCTFail("Expected conflict")
+        } catch let error as SyncFailure { XCTAssertEqual(error.status, 412) }
+        XCTAssertEqual(transport.recorded[1].value(forHTTPHeaderField: "If-Match"), "\"rev-7\"")
+    }
+}

@@ -69,7 +69,9 @@ export function createLibraryTiles(
           try {
             return [
               libraryId,
-              tileFromPage(await client.browse({ libraryId, category: 'games', limit: PAGE })),
+              tileFromPage(
+                await client.browse({ indexed: true, libraryId, category: 'games', limit: PAGE }),
+              ),
             ] as const;
           } catch (error) {
             if (

@@ -192,3 +192,49 @@ test('browseSnapshot checks every row like a page, past the page limit, and its 
     globalThis.fetch = old;
   }
 });
+
+test('stream joins split UTF-8 records and rejects a cursor rollback', async (t) => {
+  const old = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = old;
+  });
+  const change = {
+    cursor: 4,
+    entityId: 'ü',
+    entityType: 'item',
+    op: 'upsert',
+    sensitive: false,
+    recordedAt: 't',
+    libraryId: 'l',
+    itemId: 'i',
+  };
+  const bytes = new TextEncoder().encode(
+    [
+      { changes: [], nextCursor: '3' },
+      { changes: [change], nextCursor: '4' },
+      { changes: [], nextCursor: '3' },
+    ]
+      .map((x) => JSON.stringify(x) + '\n')
+      .join(''),
+  );
+  globalThis.fetch = async (input) => {
+    assert.match(String(input), /changes\/stream\?cursor=3&excludeOwnDevice=1/);
+    return new Response(
+      new ReadableStream({
+        start(controller) {
+          const split = bytes.indexOf(195) + 1;
+          controller.enqueue(bytes.slice(0, split));
+          controller.enqueue(bytes.slice(split));
+          controller.close();
+        },
+      }),
+    );
+  };
+  const stream = new ContentClient('http://example.test').streamChanges({
+    cursor: '3',
+    excludeOwnDevice: true,
+  });
+  assert.equal((await stream.next()).value.nextCursor, '3');
+  assert.deepEqual((await stream.next()).value.changes, [change]);
+  await assert.rejects(stream.next(), /cursor/);
+});

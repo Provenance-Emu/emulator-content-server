@@ -285,3 +285,62 @@ test('multi-system selection resets paging, preserves full-scope counts and clea
   >);
   assert.equal(f.requests.at(-1)?.searchParams.has('systemIds'), false);
 });
+
+test('deep shelves refresh in one conditional query and forget versions on filter change', async (t) => {
+  const rows = Array.from({ length: 101 }, (_, i) => entry('item', String(i)));
+  let reads = 0;
+  const f = transport((url) => {
+    if (url.pathname.endsWith('/snapshot')) {
+      assert.equal(url.searchParams.get('search'), 'Same');
+      assert.equal(url.searchParams.get('indexed'), 'true');
+      if (reads++) return new Response(null, { status: 304 });
+      return Response.json({
+        items: rows,
+        itemCount: 101,
+        libraryId: 'library',
+        category: 'games',
+        version: 'v1',
+        systemCounts: [],
+      });
+    }
+    const offset = Number(url.searchParams.get('cursor') ?? 0);
+    return Response.json({
+      items: rows.slice(offset, offset + 50),
+      nextCursor: String(offset + 50),
+      systemCounts: [{ systemId: 'nes', count: 101 }],
+    });
+  });
+  t.after(f.restore);
+  const browser = createLibraryBrowser(f.client, { libraryId: 'library' }, () => true);
+  t.after(() => browser.dispose());
+  await browser.setQuery({ search: 'Same' });
+  await browser.more();
+  await browser.refresh();
+  await browser.more();
+  assert.equal(get(browser).items.length, 101);
+  const prior = get(browser).items;
+  await browser.refresh();
+  assert.equal(get(browser).items, prior);
+  assert.equal(f.requests.length, 4);
+  await browser.setQuery({ search: 'Else' });
+  assert.equal(get(browser).items.length, 50);
+  assert.equal(reads, 2);
+});
+
+test('edits during a pending read trigger just one follow-up read', async (t) => {
+  const first = deferred<Response>();
+  let calls = 0;
+  const f = transport(() =>
+    ++calls === 1
+      ? first.promise
+      : Response.json({ items: [entry('item', 'after')], nextCursor: null }),
+  );
+  t.after(f.restore);
+  const b = createLibraryBrowser(f.client, { libraryId: 'library' });
+  t.after(() => b.dispose());
+  const reads = [b.refresh(), b.refresh(), b.refresh()];
+  first.resolve(Response.json({ items: [], nextCursor: null }));
+  await Promise.all(reads);
+  assert.equal(calls, 2);
+  assert.equal(get(b).items[0]?.id, 'after');
+});

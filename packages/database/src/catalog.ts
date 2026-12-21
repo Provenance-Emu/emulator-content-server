@@ -637,7 +637,12 @@ export class CatalogDatabase {
     );
     if (device) {
       if (device.expires_at && device.expires_at <= now) return null;
-      this.db.prepare('UPDATE device_tokens SET last_used_at = ? WHERE id = ?').run(now, device.id);
+      // Avoid a WAL write and invalidating every indexed listing on each artwork read.
+      this.db
+        .prepare(
+          'UPDATE device_tokens SET last_used_at = ? WHERE id = ? AND (last_used_at IS NULL OR last_used_at < ?)',
+        )
+        .run(now, device.id, new Date(Date.now() - 60_000).toISOString());
       return {
         kind: 'user',
         userId: device.user_id,
@@ -748,8 +753,8 @@ export class CatalogDatabase {
       const keys = browseKeys(this.db, input);
       const more = !input.played && !input.all && keys.length > input.limit;
       const selected = input.all ? keys : keys.slice(0, input.limit);
-      // A whole-library snapshot reads its rows in a few set queries, not one per row.
-      const bulk = input.all ? this.browseRows(selected) : null;
+      // Hydrate only selected rows in set queries, including for ordinary pages.
+      const bulk = this.browseRows(selected);
       const downloads = input.includeRomDownload
         ? browseRomDownloads(
             this.db,
@@ -795,29 +800,25 @@ export class CatalogDatabase {
             }
           : {};
         if (key.entity_type === 'item') {
-          const item = bulk ? (bulk.items.get(key.id) ?? null) : this.getItem(key.id);
+          const item = bulk.items.get(key.id);
           if (!item) throw new DomainError('not-found', 404, 'Item not found');
           return {
             entityType: 'item',
             item,
-            previewAsset: key.preview_id
-              ? bulk
-                ? (bulk.assets.get(key.preview_id) ?? null)
-                : this.getAsset(key.preview_id)
-              : null,
+            previewAsset: key.preview_id ? (bulk.assets.get(key.preview_id) ?? null) : null,
             ...(downloads ? { romDownload: downloads.get(item.id) } : {}),
             ...personal,
             ...played,
           };
         }
         if (key.entity_type === 'source') {
-          const source = bulk ? (bulk.sources.get(key.id) ?? null) : this.getSource(key.id);
+          const source = bulk.sources.get(key.id);
           if (!source) throw new DomainError('not-found', 404, 'Source not found');
           return { entityType: 'source', source, ...personal, ...played };
         }
-        const asset = bulk ? (bulk.assets.get(key.id) ?? null) : this.getAsset(key.id);
+        const asset = bulk.assets.get(key.id);
         if (!asset) throw new DomainError('not-found', 404, 'Asset not found');
-        const item = bulk ? (bulk.items.get(asset.itemId) ?? null) : this.getItem(asset.itemId);
+        const item = bulk.items.get(asset.itemId);
         if (!item) throw new DomainError('not-found', 404, 'Item not found');
         return { entityType: 'asset', asset, item };
       });
@@ -3078,6 +3079,23 @@ export class CatalogDatabase {
       )
       .all(itemId) as unknown as AssetRow[];
     return { revision: item.revision, files: rows.map(mapAsset) };
+  }
+
+  /** Same-connection writes (including ACLs without feed events) plus other connections' commits. */
+  browseStamp(): string {
+    const row = this.db
+      .prepare(
+        'SELECT total_changes() AS writes, data_version AS external FROM pragma_data_version',
+      )
+      .get();
+    return String(row?.writes) + ':' + String(row?.external);
+  }
+
+  indexedRoot(id: string) {
+    return this.one<{ availability: string; medium: string | null }>(
+      'SELECT availability,medium FROM content_roots WHERE id=?',
+      id,
+    );
   }
 
   currentChangeCursor(): number {

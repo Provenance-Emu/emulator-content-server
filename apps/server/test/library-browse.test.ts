@@ -313,13 +313,24 @@ test('revoked guest grant loses browse and sidebar access on the next request', 
       (await f.app.inject({ url: '/api/v1/browse-libraries', headers })).json().items.length,
       1,
     );
+    f.item('Owner only');
+    const indexed = `/api/v1/browse/snapshot?libraryId=${f.library.id}&indexed=true`;
+    const owner = await f.app.inject({ url: indexed, headers: f.auth });
+    assert.equal(owner.json().itemCount, 2);
+    const guest = await f.app.inject({
+      url: indexed,
+      headers: { ...headers, 'if-none-match': String(owner.headers.etag) },
+    });
+    assert.equal(guest.statusCode, 200);
+    assert.equal(guest.json().itemCount, 1);
+    assert.equal(guest.json().items[0].id, item.id);
     const revoked = await f.app.inject({
       method: 'DELETE',
       url: `/api/v1/guest-grants/${grant.id}`,
       headers: f.auth,
     });
     assert.equal(revoked.statusCode, 204);
-    for (const route of [url, '/api/v1/browse-libraries'])
+    for (const route of [url, indexed, '/api/v1/browse-libraries'])
       assert.equal((await f.app.inject({ url: route, headers })).statusCode, 401);
   } finally {
     await f.dispose();
@@ -474,7 +485,7 @@ test('a snapshot lists the whole library at once and answers 304 while nothing c
     assert.equal(compressed.headers['content-encoding'], 'gzip');
     assert.ok(compressed.rawPayload.length < Buffer.byteLength(changed.body) / 4);
 
-    for (const extra of ['cursor=abc', 'limit=10', 'search=game', 'systemIds=unknown'])
+    for (const extra of ['cursor=abc', 'limit=10', 'played=recent', 'indexed=maybe'])
       assert.equal(
         (await f.app.inject({ url: `${url}&${extra}`, headers: f.auth })).statusCode,
         400,
@@ -733,6 +744,47 @@ test('a snapshot offers each game its linked local copy without reading copies g
     }
     assert.deepEqual(perGame, { copies: 0, groups: 0, bulk: 3 });
     assert.deepEqual(snapshot.json().items, paged);
+  } finally {
+    await f.dispose();
+  }
+});
+
+test('indexed snapshots filter on the server, reuse unchanged reads and expire after edits', async () => {
+  const f = await libraryFixture({ localTrust: false });
+  try {
+    const game = f.item('Zelda');
+    f.item('Mario');
+    const url =
+      '/api/v1/browse/snapshot?libraryId=' +
+      f.library.id +
+      '&indexed=true&search=zel&systemIds=com.provenance.nes';
+    let reads = 0;
+    const read = f.catalog.browseLibrary.bind(f.catalog);
+    f.catalog.browseLibrary = (input) => {
+      reads++;
+      return read(input);
+    };
+    const first = await f.app.inject({ url, headers: f.auth });
+    assert.equal(first.statusCode, 200);
+    assert.deepEqual(
+      first.json().items.map((x: { id: string }) => x.id),
+      [game.id],
+    );
+    const headers = { ...f.auth, 'if-none-match': String(first.headers.etag) };
+    assert.equal((await f.app.inject({ url, headers })).statusCode, 304);
+    assert.equal(reads, 1);
+    assert.equal((await f.app.inject({ url })).statusCode, 401);
+    const edited = await f.app.inject({
+      method: 'PATCH',
+      url: '/api/v1/items/' + game.id,
+      headers: { ...f.auth, 'if-match': '"rev-1"' },
+      payload: { title: 'Renamed' },
+    });
+    assert.equal(edited.statusCode, 200);
+    const next = await f.app.inject({ url, headers });
+    assert.equal(next.statusCode, 200);
+    assert.equal(next.json().itemCount, 0);
+    assert.equal(reads, 2);
   } finally {
     await f.dispose();
   }

@@ -172,8 +172,84 @@ public struct ContentSync: Sendable {
 
     /// The request for the saved front cover of a game kept in a server folder. `version` is
     /// the `artworkVersion` from the listing that named the cover.
-    public func artworkRequest(sourceId: String, version: String? = nil) -> URLRequest {
-        SyncRequests.artwork(baseURL: baseURL, token: token, sourceId: sourceId, version: version)
+    public func artworkRequest(sourceId: String, version: String? = nil, width: Int? = nil) -> URLRequest {
+        SyncRequests.artwork(baseURL: baseURL, token: token, sourceId: sourceId, version: version, width: width)
+    }
+
+    /// Pass the version of the same account and query. A nil result keeps the prior snapshot.
+    public func browseSnapshot(libraryId: String, category: String = "games", search: String? = nil,
+                               systemIds: [String] = [], rootId: String? = nil, sort: String? = nil,
+                               version: String? = nil) async throws -> LibrarySnapshot? {
+        var parts = URLComponents()
+        var fields = [URLQueryItem(name: "libraryId", value: libraryId),
+                      URLQueryItem(name: "category", value: category),
+                      URLQueryItem(name: "indexed", value: "true")]
+        if let search { fields.append(URLQueryItem(name: "search", value: search)) }
+        if let rootId { fields.append(URLQueryItem(name: "rootId", value: rootId)) }
+        if let sort { fields.append(URLQueryItem(name: "sort", value: sort)) }
+        if !systemIds.isEmpty { fields.append(URLQueryItem(name: "systemIds", value: systemIds.joined(separator: ","))) }
+        parts.queryItems = fields
+        let query = (parts.percentEncodedQuery ?? "").replacingOccurrences(of: "+", with: "%2B")
+        var request = SyncRequests.authorized(baseURL: baseURL, token: token, path: "/api/v1/browse/snapshot?\(query)")
+        if let version, version.count == 32, version.allSatisfy(\.isHexDigit) {
+            request.setValue("W/\"\(version)\"", forHTTPHeaderField: "If-None-Match")
+        }
+        let (data, response) = try await transport.data(for: request)
+        if response.statusCode == 304, request.value(forHTTPHeaderField: "If-None-Match") != nil { return nil }
+        guard response.statusCode == 200 else { throw SyncFailure(status: response.statusCode, message: "Library request failed") }
+        let result = try JSONDecoder().decode(LibrarySnapshot.self, from: data)
+        guard result.libraryId == libraryId, result.category == category, result.itemCount == result.items.count else {
+            throw SyncFailure(status: 0, message: "Unexpected library snapshot")
+        }
+        return result
+    }
+
+    public func renameItem(id: String, title: String, baseRevision: Int) async throws -> Item {
+        guard !id.isEmpty, id.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }) else {
+            throw SyncFailure(status: 0, message: "Invalid item identifier")
+        }
+        var request = SyncRequests.authorized(baseURL: baseURL, token: token, path: "/api/v1/items/\(id)")
+        request.httpMethod = "PATCH"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("\"rev-\(baseRevision)\"", forHTTPHeaderField: "If-Match")
+        request.httpBody = try JSONEncoder().encode(["title": title])
+        return try await send(request)
+    }
+
+    /// Reopen after EOF with the last applied cursor. Slow consumers must also resume.
+    public func streamChanges(from cursor: String = "now", excludeOwnDevice: Bool = false,
+                              session: URLSession = URLSessionTransport.session) -> AsyncThrowingStream<ChangeList, Error> {
+        AsyncThrowingStream(bufferingPolicy: .bufferingOldest(8)) { continuation in
+            let task = Task {
+                do {
+                    var previous = Int(cursor)
+                    guard cursor == "now" || (previous ?? -1) >= 0 else { throw URLError(.badURL) }
+                    let path = "/api/v1/changes/stream?cursor=\(previous.map(String.init) ?? "now")"
+                    var request = SyncRequests.authorized(baseURL: baseURL, token: token,
+                        path: path + (excludeOwnDevice ? "&excludeOwnDevice=1" : ""))
+                    request.setValue("application/x-ndjson", forHTTPHeaderField: "Accept")
+                    let (bytes, response) = try await session.bytes(for: request)
+                    guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+                        throw SyncFailure(status: (response as? HTTPURLResponse)?.statusCode ?? 0, message: "Change stream unavailable")
+                    }
+                    for try await line in bytes.lines {
+                        try Task.checkCancellation()
+                        guard line.utf8.count <= 1048576 else { throw URLError(.badServerResponse) }
+                        let page = try JSONDecoder().decode(ChangeList.self, from: Data(line.utf8))
+                        for row in page.changes {
+                            guard row.cursor > (previous ?? 0) else { throw URLError(.badServerResponse) }
+                            previous = row.cursor
+                        }
+                        guard let next = Int(page.nextCursor), next >= 0, previous == nil || previous == next,
+                              page.changes.count <= 100 else { throw URLError(.badServerResponse) }
+                        previous = next
+                        guard case .enqueued = continuation.yield(page) else { throw URLError(.networkConnectionLost) }
+                    }
+                    continuation.finish()
+                } catch { continuation.finish(throwing: error) }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
     }
 
     private func send<T: Decodable>(_ request: URLRequest) async throws -> T {
@@ -233,10 +309,14 @@ public enum SyncRequests {
         return request
     }
 
-    public static func artwork(baseURL: URL, token: String, sourceId: String, version: String? = nil) -> URLRequest {
-        authorized(
+    public static func artwork(baseURL: URL, token: String, sourceId: String, version: String? = nil, width: Int? = nil) -> URLRequest {
+        var query = versionQuery(version)
+        if let width, [240, 480, 960].contains(width) {
+            query += (query.isEmpty ? "?" : "&") + "width=\(width)"
+        }
+        return authorized(
             baseURL: baseURL, token: token,
-            path: "/api/v1/sources/\(sourceId)/matches/selections/artwork/content\(versionQuery(version))")
+            path: "/api/v1/sources/\(sourceId)/matches/selections/artwork/content\(query)")
     }
 
     /// The query that names the bytes expected. Anything that is not a SHA-256 is left out.

@@ -59,8 +59,8 @@ test('tiles load one bounded page per library, survive one failing library, and 
   await tiles.load(['one', 'broken']);
   const state = get(tiles);
   assert.deepEqual(queries, [
-    { libraryId: 'one', category: 'games', limit: 24 },
-    { libraryId: 'broken', category: 'games', limit: 24 },
+    { libraryId: 'one', category: 'games', limit: 24, indexed: true },
+    { libraryId: 'broken', category: 'games', limit: 24, indexed: true },
   ]);
   assert.equal(state.tiles.one?.count, 3);
   assert.equal(state.tiles.broken, undefined);

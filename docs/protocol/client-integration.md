@@ -69,12 +69,21 @@ When `capabilities.features.librarySnapshot` is true, a client that keeps the li
 {"version": "4b0d2c1e9a7f3b5d6c8e0a1f2b3c4d5e", "libraryId": "library-demo", "category": "games", "itemCount": 2, "systemCounts": [{"systemId": "com.provenance.gamecube", "count": 2}], "items": [ … ]}
 ```
 
-- `items` are the same rows as a `GET /api/v1/browse` page, sorted by name. Game rows this account has played also carry `lastPlayedAt`, and `playCount` and `secondsPlayed` where an app reported them. Covers and files still load on demand from each row's `artworkPath` and `contentPath`.
-- `systemCounts` gives the filter pills; filter, search and sort on the device. The snapshot takes `category` (default `games`), `rootId` and `includeRomDownload`. It rejects `cursor`, `limit`, `search`, `sort`, `systemId`, `systemIds` and `played` with `400`.
+- `items` are the same rows as a `GET /api/v1/browse` page, sorted by name by default. Game rows this account has played also carry `lastPlayedAt`, and `playCount` and `secondsPlayed` where an app reported them. Covers and files still load on demand from each row's `artworkPath` and `contentPath`.
+- `systemCounts` gives the filter pills; filter, search and sort on the device. The snapshot takes `category` (default `games`), `rootId` and `includeRomDownload`. With `features.indexedBrowse`, pass `search`, `sort`, `systemId` or comma-separated `systemIds` to narrow the response on the server. Snapshots reject `cursor`, `limit` and `played` with `400`.
 - Send `Accept-Encoding: br, gzip` (URLSession does). A library of tens of thousands of games is a few MB compressed.
 - The `ETag` header is the weak tag `W/"<version>"`: it names the JSON, whichever compression carried it. Keep the snapshot and its version, and send `If-None-Match: W/"<version>"` (or the header exactly as received) next time: an unchanged library answers `304` with no body. The comparison is weak, so `"<version>"` matches too. Any change to any row, including this account's favorites and play history, gives a new version.
 - `availability` comes from the last scan and a live check of each folder: a folder that does not answer marks all its games offline, and once it answers again the files last seen offline are checked and shown local. A single file that disappeared since the last scan still shows as local until the download fails or the next scan, which `GET /api/v1/browse` would have caught by checking each file on its page.
-- Poll `GET /api/v1/changes` as before to learn when to fetch it again.
+- With `features.indexedBrowse`, add `indexed=true` to the page or snapshot for fast browsing. This skips disk probes and uses the last recorded file and folder state. Opening a file still checks access and availability. Cache each response by server, account and exact query. Drop it when access changes or the account signs out.
+- Request source artwork with `?width=240&v=<artworkVersion>` for cards. Request 480, 960 or the original on demand. Keep the version in each request and reuse matching covers across metadata edits.
+
+### Follow edits while a library is open
+
+With `features.changeStream`, open `GET /api/v1/changes/stream?cursor=now` with the same authentication as browse. Wait for the initial empty page and save its cursor before reading the snapshot. Queue changes during that read. Each newline is one JSON `ChangeList` with up to 100 changes. Each change identifies an upsert or deletion by entity and scope. Fetch the affected metadata or conditionally refresh the matching query when membership or order could change. Coalesce bursts and keep periodic access checks for permission changes outside the feed.
+
+Persist `nextCursor` only after applying a page. Empty heartbeats arrive about every 15 seconds. Reconnect on EOF from the last applied cursor, including after the five-minute connection limit. Back off on errors and fall back to `GET /api/v1/changes` for older servers or buffering proxies. Both SDKs expose `streamChanges` and `browseSnapshot`. The web app reconnects on its regular polling cycle and groups notifications.
+
+Use the existing authenticated write routes for edits. For example, `renameItem` sends a PATCH with the item's base revision in `If-Match`. On conflict, reload before retrying. Device clients can set `excludeOwnDevice=1` when they already apply their own writes locally.
 
 ## Show what was played last
 

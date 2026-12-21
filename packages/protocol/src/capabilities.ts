@@ -12,6 +12,8 @@ export interface Capabilities {
     multiRange: boolean;
     resumableUploads: boolean;
     changeFeed: boolean;
+    changeStream?: boolean;
+    indexedBrowse?: boolean;
     guestGrants: boolean;
     virtualFormats: string[];
     webdav: boolean;
@@ -69,6 +71,8 @@ export function buildCapabilities(input: {
       multiRange: false,
       resumableUploads: true,
       changeFeed: true,
+      changeStream: true,
+      indexedBrowse: true,
       guestGrants: true,
       virtualFormats: input.virtualFormats ?? [],
       webdav: input.webdavEnabled === true,

@@ -55,6 +55,7 @@ import {
 } from '@ecs/storage';
 import fastifyStatic from '@fastify/static';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { registerChangeStream } from './change-stream.js';
 import {
   blobRoot,
   canSeeRoot,
@@ -941,6 +942,7 @@ export function registerRoutes(
     handler: async (request, reply) => sendEntryContent(context, request, reply),
   });
 
+  registerChangeStream(app, context, queryString);
   app.get('/api/v1/changes', async (request) => {
     const actor = requireActor(request);
     if (actor.kind === 'user' && !actor.scopes.includes('read')) {

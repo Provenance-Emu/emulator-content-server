@@ -37,6 +37,8 @@ export interface ApplicationState {
   localWarning?: string | null;
   /** Refresh the visible bounded page; clear it first if its scope is no longer accessible. */
   invalidation: number;
+  liveNotice?: string;
+  liveScope?: { revision: number; libraries: (string | null)[] };
 }
 
 export interface ApplicationController extends Readable<ApplicationState> {
@@ -73,6 +75,7 @@ export function createApplication(
   let disposed = false;
   let started: Promise<void> | null = null;
   let timer: { handle: unknown } | null = null;
+  let noticeTimer: ReturnType<typeof setTimeout> | undefined;
   let watcher: ChangeWatch | null = null;
   let acceptedToken: string | undefined;
   let unsubscribeSession: (() => void) | undefined;
@@ -94,6 +97,8 @@ export function createApplication(
     timer = null;
   }
   function stopWatch() {
+    clearTimeout(noticeTimer);
+    if (current.liveNotice) update({ liveNotice: undefined });
     watcher?.dispose();
     watcher = null;
     feedChanged = false;
@@ -204,6 +209,23 @@ export function createApplication(
       watcher = createChangeWatch(context.client, {
         scheduler: null,
         snapshot: true,
+        ...(current.capabilities?.features?.changeStream
+          ? {
+              live(count: number, libraries: (string | null)[]) {
+                if (!live(run)) return;
+                clearTimeout(noticeTimer);
+                update({
+                  invalidation: current.invalidation + 1,
+                  liveScope: { revision: current.invalidation + 1, libraries },
+                  liveNotice:
+                    count === 1 ? 'Library change received.' : `${count} library changes received.`,
+                });
+                noticeTimer = setTimeout(() => {
+                  if (live(run)) update({ liveNotice: undefined });
+                }, 3000);
+              },
+            }
+          : {}),
         invalidate() {
           if (live(run)) feedChanged = true;
         },

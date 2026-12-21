@@ -702,6 +702,8 @@ paths:
       security: [{ bearerAuth: [] }, {}]
       description: Bounded authorized collection. Exactly one of libraryId or unassigned=true is required. Unknown systems use systemId=unknown. Authorization and category filtering precede paging. Cursors bind normalized query and actor; changed or vanished anchors require refresh.
       parameters:
+        - { name: If-None-Match, in: header, schema: { type: string }, description: ETag of an indexed page. }
+        - { name: indexed, in: query, schema: { type: boolean, default: false }, description: 'Use last indexed availability without touching drives. Refresh after a scan. See capabilities.features.indexedBrowse.' }
         - { name: libraryId, in: query, schema: { type: string } }
         - { name: unassigned, in: query, schema: { type: boolean }, description: Actual owner only. }
         - { name: category, in: query, required: true, schema: { type: string, enum: [games, saves, media, system_files] } }
@@ -721,6 +723,7 @@ paths:
             application/json:
               example: {"items": [], "nextCursor": null}
               schema: { $ref: '#/components/schemas/LibraryBrowsePage' }
+        '304': { description: Indexed page unchanged. }
         '400': { description: Invalid query or cursor. Refresh after a changed anchor. }
         '401': { description: Authentication required. }
         '403': { description: Read scope or owner authority required. }
@@ -1026,19 +1029,24 @@ paths:
       tags: [Libraries and items]
       security: [{ bearerAuth: [] }, {}]
       description: >-
-        The whole authorized collection in one answer, so a client can list, filter and scroll a library
-        without paging. Rows have the same shape and access rules as browseLibrary, sorted by name; pictures
+        The whole authorized collection or a search and system selection in one answer, so a client can list, filter and scroll a library
+        without paging. Rows have the same shape and access rules as browseLibrary, sorted by name by default; pictures
         and files are still fetched on demand from the paths each row carries. Exactly one of libraryId or
         unassigned=true is required. The answer is JSON, compressed with br or gzip when the request's
         Accept-Encoding allows it. Its ETag and version change whenever any row changes, including this
         account's favorites and play history: send the last ETag in If-None-Match and an unchanged library
         answers 304 with no body. The ETag is weak (W/"version") because it names the JSON whatever encoding
         carried it; If-None-Match compares weakly, so W/"version" and "version" both match. Game rows also
-        carry this account's lastPlayedAt, playCount and secondsPlayed where known. File availability comes
+        carry this account's lastPlayedAt, playCount and secondsPlayed where known. Unless indexed=true, file availability comes
         from the latest scan and a live check of each folder, plus a check of each file last seen offline in a
         folder that answers; browseLibrary checks each file on its page. See
-        capabilities.features.librarySnapshot. The paged browseLibrary is unchanged.
+        capabilities.features.librarySnapshot and capabilities.features.indexedBrowse.
       parameters:
+        - { name: indexed, in: query, schema: { type: boolean, default: false }, description: 'Use last indexed availability without touching drives. Refresh after a scan. See capabilities.features.indexedBrowse.' }
+        - { name: search, in: query, schema: { type: string, maxLength: 256 } }
+        - { name: systemId, in: query, schema: { type: string } }
+        - { name: systemIds, in: query, schema: { type: string, maxLength: 12000 }, description: Comma-separated systems as in browseLibrary. }
+        - { name: sort, in: query, schema: { type: string, enum: [name_asc, name_desc] } }
         - { name: libraryId, in: query, schema: { type: string } }
         - { name: unassigned, in: query, schema: { type: boolean }, description: Actual owner only. }
         - { name: category, in: query, schema: { type: string, enum: [games, saves, media, system_files], default: games } }
@@ -2210,6 +2218,28 @@ paths:
         '409': { description: Source file is an evicted placeholder. }
         '416': { $ref: '#/components/responses/UnsatisfiableRange' }
         '503': { description: Source storage is offline. }
+  /api/v1/changes/stream:
+    get:
+      operationId: streamChanges
+      tags: [Libraries and items]
+      security: [{ bearerAuth: [] }, {}]
+      description: >-
+        Live newline-delimited ChangeList JSON pages under the same permissions as listChanges.
+        Persist nextCursor after processing each page. Empty pages signal readiness or heartbeat.
+        Reconnect from the last applied cursor when the stream ends. Use now before the initial snapshot.
+      parameters:
+        - { name: cursor, in: query, schema: { type: string, default: now } }
+        - { name: excludeOwnDevice, in: query, schema: { type: string, enum: ['1'] } }
+      responses:
+        '200':
+          description: One ChangeList per newline, up to 100 changes per page.
+          content:
+            application/x-ndjson:
+              schema: { type: string }
+        '400': { description: Invalid cursor. }
+        '401': { description: Authentication required. }
+        '403': { description: Read access required. }
+        '429': { description: Too many open streams. }
   /api/v1/changes:
     get:
       operationId: listChanges
@@ -3260,6 +3290,8 @@ components:
         multiRange: { type: boolean }
         resumableUploads: { type: boolean }
         changeFeed: { type: boolean }
+        changeStream: { type: boolean, description: Supports streamChanges. }
+        indexedBrowse: { type: boolean, description: Supports indexed pages and filtered snapshots. }
         guestGrants: { type: boolean }
         virtualFormats:
           type: array
@@ -4602,7 +4634,7 @@ components:
           items: { $ref: '#/components/schemas/SystemCount' }
         items:
           type: array
-          description: Every row, sorted by name, in the browseLibrary row shape.
+          description: Every matching row in the requested name order, in the browseLibrary row shape.
           items: { $ref: '#/components/schemas/LibraryBrowseEntry' }
     SystemCount:
       type: object

@@ -205,6 +205,8 @@ public struct FeatureFlags: Codable, Equatable, Sendable {
     public var multiRange: Bool
     public var resumableUploads: Bool
     public var changeFeed: Bool
+    public var changeStream: Bool?
+    public var indexedBrowse: Bool?
     public var guestGrants: Bool
     public var virtualFormats: [String]
     public var webdav: Bool
@@ -219,11 +221,13 @@ public struct FeatureFlags: Codable, Equatable, Sendable {
     public var librarySnapshot: Bool?
     public var localOwnerSignIn: Bool?
 
-    public init(rangeRequests: Bool, multiRange: Bool, resumableUploads: Bool, changeFeed: Bool, guestGrants: Bool, virtualFormats: [String], webdav: Bool, natTraversal: Bool, webPlayback: Bool? = nil, playHistory: Bool? = nil, icloudSaves: Bool? = nil, romDownloadSummaries: Bool? = nil, gameCompanions: Bool? = nil, gameCopySelection: Bool? = nil, sourceDetailsWrite: Bool? = nil, librarySnapshot: Bool? = nil, localOwnerSignIn: Bool? = nil) {
+    public init(rangeRequests: Bool, multiRange: Bool, resumableUploads: Bool, changeFeed: Bool, changeStream: Bool? = nil, indexedBrowse: Bool? = nil, guestGrants: Bool, virtualFormats: [String], webdav: Bool, natTraversal: Bool, webPlayback: Bool? = nil, playHistory: Bool? = nil, icloudSaves: Bool? = nil, romDownloadSummaries: Bool? = nil, gameCompanions: Bool? = nil, gameCopySelection: Bool? = nil, sourceDetailsWrite: Bool? = nil, librarySnapshot: Bool? = nil, localOwnerSignIn: Bool? = nil) {
         self.rangeRequests = rangeRequests
         self.multiRange = multiRange
         self.resumableUploads = resumableUploads
         self.changeFeed = changeFeed
+        self.changeStream = changeStream
+        self.indexedBrowse = indexedBrowse
         self.guestGrants = guestGrants
         self.virtualFormats = virtualFormats
         self.webdav = webdav

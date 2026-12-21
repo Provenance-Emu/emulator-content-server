@@ -17,6 +17,7 @@ export const defaultPollScheduler: PollScheduler = {
 export interface ChangeWatchOptions {
   invalidate(): void;
   snapshot?: boolean;
+  live?(count: number, libraries: (string | null)[]): void;
   unauthorized(): void;
   /** null means the application drives poll() on its single shared cadence. */
   scheduler?: PollScheduler | null;
@@ -33,7 +34,9 @@ export function createChangeWatch(client: ContentClient, options: ChangeWatchOpt
   const scheduler = options.scheduler === undefined ? defaultPollScheduler : options.scheduler;
   let cursor = options.snapshot ? 'now' : '0';
   let legacy = false;
+  let stream: AbortController | undefined;
   let retryAt = 0;
+  let streamRetryAt = 0;
   let started = false;
   let disposed = false;
   let pending: Promise<void> | null = null;
@@ -43,14 +46,57 @@ export function createChangeWatch(client: ContentClient, options: ChangeWatchOpt
     if (timer) scheduler?.clearTimeout(timer.handle);
     timer = null;
   }
+  let flush: ReturnType<typeof setTimeout> | undefined;
+  let received = 0;
+  const libraries = new Set<string | null>();
   function dispose() {
+    clearTimeout(flush);
     disposed = true;
+    stream?.abort();
     clearTimer();
+  }
+  // Only one owner advances the cursor. After EOF the regular cadence repairs any gap
+  // before reconnecting. Cancelling an auth lifetime closes its socket immediately.
+  async function listen(controller: AbortController) {
+    // A buffering proxy or suspended socket may never deliver EOF. After two
+    // missed heartbeats, give ordinary cursor polling a minute to take over.
+    const stalled = () => {
+      streamRetryAt = Date.now() + 60_000;
+      controller.abort();
+    };
+    let deadline = setTimeout(stalled, 35_000);
+    try {
+      for await (const page of client.streamChanges({ cursor }, controller.signal)) {
+        if (disposed) return;
+        clearTimeout(deadline);
+        deadline = setTimeout(stalled, 35_000);
+        cursor = page.nextCursor;
+        if (!page.changes.length) continue;
+        received += page.changes.length;
+        for (const change of page.changes) libraries.add(change.libraryId);
+        flush ??= setTimeout(() => {
+          flush = undefined;
+          if (!disposed) options.live?.(received, [...libraries]);
+          received = 0;
+          libraries.clear();
+        }, 500);
+      }
+    } catch (error) {
+      if (!disposed && isUnauthorized(error)) {
+        dispose();
+        options.unauthorized();
+      }
+      if (error instanceof ContentError && error.status === 429)
+        retryAt = Date.now() + (error.retryAfterMs ?? 60000);
+    } finally {
+      clearTimeout(deadline);
+      stream = undefined;
+    }
   }
   async function catchUp() {
     let changed = false;
     try {
-      if (legacy || Date.now() < retryAt) return;
+      if (stream || legacy || Date.now() < retryAt) return;
       for (let batch = 0; batch < 4; batch++) {
         const page = await client.changes({ cursor, limit: 100 });
         if (disposed) return;
@@ -59,6 +105,10 @@ export function createChangeWatch(client: ContentClient, options: ChangeWatchOpt
         if (page.nextCursor === cursor) break;
         cursor = page.nextCursor;
         if (initializing || page.changes.length === 0) break;
+      }
+      if (options.live && Date.now() >= streamRetryAt && !disposed && !stream && cursor !== 'now') {
+        stream = new AbortController();
+        void listen(stream);
       }
     } catch (error) {
       if (disposed) return;

@@ -132,6 +132,7 @@ export type LibraryScope = { libraryId: string } | { unassigned: true };
 export type BrowseCategory = 'games' | 'saves' | 'media' | 'system_files';
 export type BrowseSort = 'name_asc' | 'name_desc';
 export type LibraryBrowseQuery = LibraryScope & {
+  indexed?: boolean;
   category: BrowseCategory;
   rootId?: string;
   systemId?: string;
@@ -677,6 +678,11 @@ export class ContentClient {
       libraryId?: string;
       unassigned?: true;
       category?: LibrarySnapshot['category'];
+      indexed?: boolean;
+      search?: string;
+      systemId?: string;
+      systemIds?: string[];
+      sort?: BrowseSort;
       rootId?: string;
       includeRomDownload?: boolean;
     },
@@ -1778,6 +1784,76 @@ export class ContentClient {
     if (query.limit !== undefined) search.set('limit', String(query.limit));
     const suffix = search.toString();
     return this.getJson(`/api/v1/trash${suffix ? `?${suffix}` : ''}`);
+  }
+
+  /** One live connection. Resume from the last applied nextCursor after EOF or interruption. */
+  async *streamChanges(
+    query: Pick<ChangeQuery, 'cursor' | 'excludeOwnDevice'> = {},
+    signal?: AbortSignal,
+  ): AsyncGenerator<ChangeList> {
+    const params = new URLSearchParams({ cursor: query.cursor ?? 'now' });
+    if (query.excludeOwnDevice) params.set('excludeOwnDevice', '1');
+    const response = await fetch(this.url('/api/v1/changes/stream?' + params), {
+      headers: { ...this.headers(), accept: 'application/x-ndjson' },
+      signal: this.requestSignal(signal),
+      redirect: 'error',
+    });
+    if (!response.ok) throw await failure(response);
+    if (!response.body) throw new TypeError('Missing live change stream');
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder('utf-8', { fatal: true });
+    let buffer = '';
+    let previous = query.cursor === 'now' || !query.cursor ? undefined : Number(query.cursor);
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) {
+          if (buffer.length || decoder.decode()) throw new TypeError('Incomplete change stream');
+          return;
+        }
+        buffer += decoder.decode(value, { stream: true });
+        for (let end = buffer.indexOf('\n'); end >= 0; end = buffer.indexOf('\n')) {
+          if (end > 1024 * 1024) throw new TypeError('Oversized change stream');
+          const line = buffer.slice(0, end);
+          buffer = buffer.slice(end + 1);
+          const page: unknown = JSON.parse(line);
+          if (
+            !isObject(page) ||
+            typeof page.nextCursor !== 'string' ||
+            !/^\d+$/.test(page.nextCursor) ||
+            !Number.isSafeInteger(Number(page.nextCursor)) ||
+            !Array.isArray(page.changes) ||
+            page.changes.length > 100
+          )
+            throw new TypeError('Invalid change stream');
+          for (const row of page.changes) {
+            if (
+              !isObject(row) ||
+              typeof row.cursor !== 'number' ||
+              !Number.isSafeInteger(row.cursor) ||
+              row.cursor <= (previous ?? 0) ||
+              typeof row.entityId !== 'string' ||
+              typeof row.entityType !== 'string' ||
+              typeof row.sensitive !== 'boolean' ||
+              typeof row.recordedAt !== 'string' ||
+              !nullableString(row.libraryId) ||
+              !nullableString(row.itemId) ||
+              (row.op !== 'upsert' && row.op !== 'delete')
+            )
+              throw new TypeError('Invalid change event');
+            previous = row.cursor;
+          }
+          if (previous !== undefined && Number(page.nextCursor) !== previous)
+            throw new TypeError('Invalid change cursor');
+          previous = Number(page.nextCursor);
+          yield { changes: page.changes, nextCursor: page.nextCursor };
+        }
+        if (buffer.length > 1024 * 1024) throw new TypeError('Oversized change stream');
+      }
+    } finally {
+      await reader.cancel().catch(() => {});
+      reader.releaseLock();
+    }
   }
 
   changes(query: ChangeQuery = {}): Promise<ChangeList> {

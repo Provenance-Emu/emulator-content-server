@@ -10,7 +10,7 @@ import {
 } from '@ecs/domain';
 import { decodeBrowseCursor, encodeBrowseCursor } from '@ecs/protocol';
 import { probeFile, probeRoot, resolveInside } from '@ecs/storage';
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { ServerContext } from './context.js';
 import { linkedCandidateFiles, linkedCopyCandidates, pickLinkedCopies } from './game-copies.js';
 import {
@@ -107,17 +107,18 @@ export function registerLibraryBrowse(
     const snapshot = mode === 'snapshot';
     // Who is asking comes first, so a request without credentials is a 401 whatever it asks.
     const actor = requireActor(request);
-    // A snapshot is the whole scope; a device filters, searches and sorts what it holds.
+    const indexed = query(request, 'indexed') === 'true';
+    // Snapshot filters follow the same SQL selection as pages.
     if (
       snapshot &&
-      ['cursor', 'limit', 'played', 'search', 'sort', 'systemId', 'systemIds'].some(
+      ['cursor', 'limit', 'played'].some(
         (key) => (request.query as Record<string, unknown>)[key] !== undefined,
       )
     )
       throw new DomainError(
         'invalid-query',
         400,
-        'A snapshot is the whole library: filter, search and sort it on the device',
+        'Snapshots do not accept pagination or recent play order',
       );
     const libraryId = scope(request) ?? null;
     if (libraryId === null && !actualOwner(actor))
@@ -278,10 +279,17 @@ export function registerLibraryBrowse(
         ]),
       ].map((id) => [id, catalog.getContentRoot(id)]),
     );
+    const indexedOnline = new Set<string>();
     const rootChecks = new Map<string, Awaited<ReturnType<typeof probeRoot>>>();
     const rootMedia = new Map<string, string | null>();
     await bounded([...roots.entries()], async ([id, root]) => {
       if (!root) return;
+      if (indexed) {
+        const saved = catalog.indexedRoot(id);
+        if (saved?.availability !== 'offline') indexedOnline.add(id);
+        rootMedia.set(id, saved?.medium ?? null);
+        return;
+      }
       let pinned = true;
       try {
         await resolveInside(root.path, '.ecs-browse-check', { pinnedRoot: true });
@@ -333,7 +341,9 @@ export function registerLibraryBrowse(
       const check = rootChecks.get(source.rootId);
       let availability = source.availability;
       let size = source.size;
-      if (!check?.online) {
+      if (indexed) {
+        if (!indexedOnline.has(source.rootId)) availability = 'offline';
+      } else if (!check?.online) {
         availability = 'offline';
         // A page keeps what it found for each file it lists. A snapshot is a read that can hold
         // tens of thousands of files, so it writes nothing per file: the folder's check above is
@@ -392,7 +402,7 @@ export function registerLibraryBrowse(
       },
     );
     const linkedCopies = pickLinkedCopies(linkedCandidates, (source) =>
-      rootChecks.get(source.rootId)?.online
+      indexedOnline.has(source.rootId) || rootChecks.get(source.rootId)?.online
         ? (checked.get(source.id) ?? { availability: source.availability, size: source.size })
         : { availability: 'offline', size: source.size },
     );
@@ -471,31 +481,79 @@ export function registerLibraryBrowse(
       nextCursor: page.next ? encodeBrowseCursor(fingerprint, page.next) : null,
     };
   };
-  app.get('/api/v1/browse', (request) => browse(request, 'page'));
-  app.get('/api/v1/browse/find', (request) => browse(request, 'find'));
-  app.get('/api/v1/browse/snapshot', async (request, reply) => {
-    const { items, systemCounts } = await browse(request, 'snapshot');
-    const body = JSON.stringify({
-      libraryId: scope(request) ?? null,
-      category: query(request, 'category') ?? 'games',
-      itemCount: items.length,
-      systemCounts,
-      items,
-    });
-    // The version is the content itself, so any change to any row, or to what this account
-    // may see, gives a new one, and nothing else does. It names the JSON, not the bytes sent:
-    // the same version goes out as br, gzip or plain, so the ETag is weak.
-    const version = createHash('sha256').update(body).digest('hex').slice(0, 32);
-    const etag = `W/"${version}"`;
+  // Only indexed results are independent of the filesystem. Bound both memory and
+  // the number of filters. Re-authenticate every request before matching a private entry.
+  const cache = new Map<string, { body: string; etag: string }>();
+  let stamp = '',
+    bytes = 0;
+  const serve = async (request: FastifyRequest, reply: FastifyReply, mode: 'page' | 'snapshot') => {
+    const actor = requireActor(request);
+    const flag = query(request, 'indexed');
+    if (flag !== undefined && !['true', 'false'].includes(flag))
+      throw new DomainError('invalid-query', 400, 'Invalid indexed option');
+    const indexed = flag === 'true';
+    if (!indexed && mode === 'page') return browse(request, mode);
+    const before = indexed ? catalog.browseStamp() : '';
+    if (indexed && stamp !== before) {
+      cache.clear();
+      bytes = 0;
+      stamp = before;
+    }
+    const key = indexed
+      ? createHash('sha256')
+          .update(JSON.stringify([actor, mode, request.query]))
+          .digest('hex')
+      : '';
+    let answer = indexed ? cache.get(key) : undefined;
+    if (!answer) {
+      const page = await browse(request, mode);
+      const { items, systemCounts } = page;
+      const body = JSON.stringify(
+        mode === 'page'
+          ? page
+          : {
+              libraryId: scope(request) ?? null,
+              category: query(request, 'category') ?? 'games',
+              itemCount: items.length,
+              systemCounts,
+              items,
+            },
+      );
+
+      const version = createHash('sha256').update(body).digest('hex').slice(0, 32);
+      answer = {
+        body: mode === 'page' ? body : `{"version":"${version}",${body.slice(1)}`,
+        etag: `W/"${version}"`,
+      };
+      const cost = answer.body.length * 2;
+      const budget = 24 * 1024 * 1024;
+      if (
+        indexed &&
+        cost <= budget &&
+        stamp === before &&
+        catalog.browseStamp() === before &&
+        !cache.has(key)
+      ) {
+        while (bytes + cost > budget || cache.size >= 128) {
+          const oldest = cache.keys().next().value;
+          if (oldest === undefined) break;
+          bytes -= (cache.get(oldest)?.body.length ?? 0) * 2;
+          cache.delete(oldest);
+        }
+        cache.set(key, answer);
+        bytes += cost;
+      }
+    }
     reply
-      .header('etag', etag)
+      .header('etag', answer.etag)
       .header('cache-control', 'private, no-cache')
-      .header('vary', 'accept-encoding');
-    if (notModified(request.headers['if-none-match'], etag)) return reply.code(304).send();
-    return reply
-      .type('application/json; charset=utf-8')
-      .send(`{"version":"${version}",${body.slice(1)}`);
-  });
+      .header('vary', 'accept-encoding, authorization');
+    if (notModified(request.headers['if-none-match'], answer.etag)) return reply.code(304).send();
+    return reply.type('application/json; charset=utf-8').send(answer.body);
+  };
+  app.get('/api/v1/browse', (request, reply) => serve(request, reply, 'page'));
+  app.get('/api/v1/browse/find', (request) => browse(request, 'find'));
+  app.get('/api/v1/browse/snapshot', (request, reply) => serve(request, reply, 'snapshot'));
   app.post('/api/v1/plays', async (request, reply) => {
     const actor = requireActor(request);
     if (actor.kind !== 'user')

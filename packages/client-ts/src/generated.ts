@@ -104,6 +104,8 @@ export interface FeatureFlags {
   multiRange: boolean;
   resumableUploads: boolean;
   changeFeed: boolean;
+  changeStream?: boolean;
+  indexedBrowse?: boolean;
   guestGrants: boolean;
   virtualFormats: string[];
   webdav: boolean;

@@ -50,3 +50,19 @@ test('a long scroll releases the covers that were requested longest ago', async 
   assert.equal(kept.includes('source:0-0'), false);
   assert.equal(kept.includes('source:4-59'), true);
 });
+
+test('grids reuse versioned 240 pixel covers across listing changes', async (t) => {
+  const f = transport(() => new Response(PNG));
+  t.after(f.restore);
+  const previews = createPreviews(f.client);
+  t.after(() => previews.dispose());
+  const a = cover('a');
+  assert.ok(a.source);
+  a.source.artworkVersion = 'a'.repeat(64);
+  await previews.request([a]);
+  await previews.request([{ ...a }]);
+  assert.equal(f.requests.length, 1);
+  assert.equal(f.requests[0]?.searchParams.get('width'), '240');
+  await previews.request([{ ...a, source: { ...a.source, artworkVersion: 'b'.repeat(64) } }]);
+  assert.equal(f.requests.length, 2);
+});

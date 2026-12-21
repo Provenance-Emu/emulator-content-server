@@ -22,8 +22,8 @@ export interface PreviewOptions {
 const MAX_BYTES = 2 * 1024 * 1024;
 /** Covers kept for a scrolling collection. Each is up to MAX_BYTES of image held in memory. */
 const MAX_KEPT = 240;
-/** Twice the widest card, so a cover stays sharp on a dense screen. */
-const COVER_WIDTH = 480;
+/** The grid only needs a thumbnail. The detail view requests larger artwork on demand. */
+const COVER_WIDTH = 240;
 /** Waiting cover reads. Older ones belong to cards that have scrolled away. */
 const MAX_WAITING = 120;
 
@@ -224,7 +224,19 @@ export function createPreviews(
           if (wanted.has(key)) release(key);
           continue;
         }
-        const same = wanted.get(key) === entry;
+        const previous = wanted.get(key);
+        const version = entry.source?.artworkVersion ?? entry.previewAsset?.sha256;
+        if (
+          previous &&
+          current.urls[key] &&
+          version &&
+          version === (previous.source?.artworkVersion ?? previous.previewAsset?.sha256)
+        ) {
+          wanted.delete(key);
+          wanted.set(key, entry);
+          continue;
+        }
+        const same = previous === entry;
         // Re-inserting moves the key to the newest end of the release order.
         wanted.delete(key);
         wanted.set(key, entry);

@@ -168,3 +168,80 @@ test('externally driven watcher owns no timer and ignores overlapping polls', as
     f.restore();
   }
 });
+
+test('live batches coalesce by library, suspend polling and stop on disposal', {
+  timeout: 5000,
+}, async (t) => {
+  const f = serverFixture();
+  t.after(f.restore);
+  const notice = deferred<[number, (string | null)[]]>();
+  let aborted = false;
+  f.changes = async () => Response.json({ changes: [], nextCursor: '2' });
+  f.context.client.streamChanges = async function* (query, signal) {
+    assert.equal(query?.cursor, '2');
+    for (const cursor of [3, 4])
+      yield {
+        changes: [{ ...change(cursor), op: 'upsert', libraryId: 'shelf' }],
+        nextCursor: String(cursor),
+      };
+    await new Promise<void>((resolve) =>
+      signal?.addEventListener('abort', () => {
+        aborted = true;
+        resolve();
+      }),
+    );
+  };
+  const watch = createChangeWatch(f.context.client, {
+    scheduler: null,
+    snapshot: true,
+    invalidate() {},
+    unauthorized() {
+      assert.fail();
+    },
+    live(count, ids) {
+      notice.resolve([count, ids]);
+    },
+  });
+  t.after(() => watch.dispose());
+  await watch.start();
+  assert.deepEqual(await notice.promise, [2, ['shelf']]);
+  await watch.poll();
+  assert.equal(f.requests.length, 1);
+  watch.dispose();
+  assert.equal(aborted, true);
+});
+
+test('silent streams return to polling from the saved cursor', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const f = serverFixture();
+  t.after(f.restore);
+  const cursors: string[] = [];
+  let streams = 0;
+  f.changes = async (cursor) => {
+    cursors.push(cursor);
+    return Response.json({ changes: [], nextCursor: '12' });
+  };
+  f.context.client.streamChanges = async function* (_query, signal) {
+    streams++;
+    yield { changes: [], nextCursor: '12' };
+    if (!signal?.aborted)
+      await new Promise<void>((resolve) => signal?.addEventListener('abort', () => resolve()));
+  };
+  const watch = createChangeWatch(f.context.client, {
+    scheduler: null,
+    snapshot: true,
+    invalidate() {},
+    unauthorized() {
+      assert.fail();
+    },
+    live() {},
+  });
+  t.after(() => watch.dispose());
+  await watch.start();
+  await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(35001);
+  await new Promise((resolve) => setImmediate(resolve));
+  await watch.poll();
+  assert.deepEqual(cursors, ['now', '12']);
+  assert.equal(streams, 1);
+});

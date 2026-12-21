@@ -142,7 +142,7 @@ function projectionFor(input: BrowseSelection): { projection: string; params: SQ
       AND c.root_id IS NULL AND ${itemAccess} AND ${system('i.system_identifier')}
       AND (c.names IS NULL OR lower(i.md5) = c.md5 OR
         ecs_recovery_name(i.title) IN (SELECT value FROM json_each(c.names)))
-      AND (ecs_browse_fold(i.title) LIKE c.search ESCAPE '\\'
+      AND (c.search='%%' OR ecs_browse_fold(i.title) LIKE c.search ESCAPE '\\'
         OR EXISTS (SELECT 1 FROM assets n WHERE n.item_id = i.id AND n.deleted_at IS NULL
           AND n.kind = 'rom' AND ${assetAccess('n')}
           AND ecs_browse_fold(n.display_name) LIKE c.search ESCAPE '\\')
@@ -158,7 +158,7 @@ function projectionFor(input: BrowseSelection): { projection: string; params: SQ
     WHERE ${input.category === 'games' ? '0' : '1'} = 1
       AND i.library_id = c.library_id AND l.deleted_at IS NULL AND i.deleted_at IS NULL AND a.deleted_at IS NULL
       AND c.root_id IS NULL AND ${itemAccess} AND ${assetAccess('a')} AND a.kind IN (${kinds})
-      AND ${system('i.system_identifier')} AND ecs_browse_fold(a.display_name) LIKE c.search ESCAPE '\\'
+      AND ${system('i.system_identifier')} AND (c.search='%%' OR ecs_browse_fold(a.display_name) LIKE c.search ESCAPE '\\')
     UNION ALL
     SELECT 'source', s.id, ecs_browse_fold(${sourceTitleSql}), COALESCE(NULLIF(${sourceSystemSql},''),'unknown'), NULL
     FROM live_source_files s JOIN content_roots r ON r.id = s.root_id CROSS JOIN c
@@ -181,7 +181,7 @@ function projectionFor(input: BrowseSelection): { projection: string; params: SQ
         ecs_recovery_name(${sourceTitleSql}) IN (SELECT value FROM json_each(c.names)))
       -- A matched game is listed under its title, so its file name is searched as well:
       -- that is how someone finds every .chd, or a game by the name it has on disk.
-      AND (ecs_browse_fold(${sourceTitleSql}) LIKE c.search ESCAPE '\\'
+      AND (c.search='%%' OR ecs_browse_fold(${sourceTitleSql}) LIKE c.search ESCAPE '\\'
         OR ecs_browse_fold(s.display_name) LIKE c.search ESCAPE '\\')
   )`;
   return { projection, params };
