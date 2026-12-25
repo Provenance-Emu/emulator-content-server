@@ -3,7 +3,7 @@ import { supportsContentName } from './archive.js';
 import { contentLimit } from './content-chunks.js';
 import { type BrowserCore, validateProfile } from './runtime.js';
 export type PlayableCores = BrowserCore | readonly BrowserCore[] | null;
-function supported(
+export function supportedPlayer(
   cores: PlayableCores,
   system: string | null,
   name: string,
@@ -32,7 +32,13 @@ function profileQuery(core: BrowserCore): string {
     : '';
 }
 export function assetPlayHref(cores: PlayableCores, item: Item, file: ManifestFile): string | null {
-  const core = supported(cores, item.systemIdentifier, file.relativePath, file.kind, file.size);
+  const core = supportedPlayer(
+    cores,
+    item.systemIdentifier,
+    file.relativePath,
+    file.kind,
+    file.size,
+  );
   return core
     ? `/play/?item=${encodeURIComponent(item.id)}&asset=${encodeURIComponent(file.id)}${profileQuery(core)}`
     : null;
@@ -42,7 +48,7 @@ export function sourcePlayHref(cores: PlayableCores, source: SourceFile): string
     source.availability === 'local' &&
     !source.groupError &&
     ((source.groupFileCount ?? 1) <= 1 || /\.(cue|gdi)$/i.test(source.name))
-      ? supported(cores, source.systemId, source.name, source.kind, source.size)
+      ? supportedPlayer(cores, source.systemId, source.name, source.kind, source.size)
       : undefined;
   return core ? `/play/?source=${encodeURIComponent(source.id)}${profileQuery(core)}` : null;
 }
@@ -66,7 +72,7 @@ export function playUnavailableReason(
   kind: string,
   size: number,
 ): string | null {
-  if (supported(cores, system, name, kind, size)) return null;
+  if (supportedPlayer(cores, system, name, kind, size)) return null;
   if (!system) return 'Choose the game’s console before playing it.';
   const installed = (cores ? (Array.isArray(cores) ? cores : [cores as BrowserCore]) : []).filter(
     (core) => {

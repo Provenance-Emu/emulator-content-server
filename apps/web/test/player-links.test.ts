@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { assetPlayHref, playerReturnHref, sourcePlayHref } from '../src/player/links.js';
+import type { WebPlayerDescriptor } from '@ecs/client';
+import {
+  assetPlayHref,
+  playerReturnHref,
+  sourcePlayHref,
+  supportedPlayer,
+} from '../src/player/links.js';
 import { fixture } from './player-fixture.js';
 
 test('Play links admit only supported NES content and currently local sources, with encoded IDs', () => {
@@ -50,4 +56,46 @@ test('player return destinations stay on the local library route', () => {
   ]) {
     assert.equal(playerReturnHref(value, origin), '/ui/');
   }
+});
+
+test('Flycast selection admits large standalone CDI and CHD through the shared disc limit', () => {
+  const f = fixture();
+  const profile: WebPlayerDescriptor = {
+    profileVersion: 1,
+    id: 'org.flycast.wasm-jit',
+    name: 'Generated Flycast profile',
+    systems: ['com.provenance.dreamcast'],
+    runtime: 'retroarch-emscripten-esm',
+    filesystem: 'memfs',
+    threaded: false,
+    saveCompletion: 'none',
+    contentExtensions: ['cdi', 'chd', 'elf', 'zip'],
+    maxContentBytes: 512 * 1024 ** 2,
+    buildVersion: 'generated',
+    loader: f.core.loader,
+    wasm: f.core.wasm,
+    assets: [],
+  };
+  const size = 818_114_917;
+  const system = 'com.provenance.dreamcast';
+  for (const id of ['org.flycast.wasm-jit', 'org.flycast.shil-vm']) {
+    const core = { ...profile, id };
+    for (const name of ['disc.cdi', 'disc.chd', 'DISC.CDI']) {
+      assert.equal(supportedPlayer(core, system, name, 'rom', size), core);
+      assert.ok(sourcePlayHref(core, { ...f.source, systemId: system, name, size }));
+      assert.equal(supportedPlayer(core, system, name, 'rom', 2 * 1024 ** 3 + 1), undefined);
+    }
+    for (const name of ['disc.zip', 'game.elf'])
+      assert.equal(supportedPlayer(core, system, name, 'rom', size), undefined);
+  }
+  assert.equal(
+    supportedPlayer(
+      { ...profile, id: 'org.libretro.parallel-dc' },
+      system,
+      'disc.cdi',
+      'rom',
+      size,
+    ),
+    undefined,
+  );
 });
