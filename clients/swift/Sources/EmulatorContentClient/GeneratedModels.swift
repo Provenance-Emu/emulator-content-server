@@ -91,6 +91,7 @@ public struct Problem: Codable, Equatable, Sendable {
 }
 
 public struct Capabilities: Codable, Equatable, Sendable {
+    public var serverId: String?
     public var `protocol`: ProtocolInfo
     public var minClientVersion: String
     public var features: FeatureFlags
@@ -100,7 +101,8 @@ public struct Capabilities: Codable, Equatable, Sendable {
     public var trash: TrashPolicy?
     public var secureAccess: SecureAccess?
 
-    public init(`protocol`: ProtocolInfo, minClientVersion: String, features: FeatureFlags, limits: Limits, authentication: [String], bootstrapped: Bool? = nil, trash: TrashPolicy? = nil, secureAccess: SecureAccess? = nil) {
+    public init(serverId: String? = nil, `protocol`: ProtocolInfo, minClientVersion: String, features: FeatureFlags, limits: Limits, authentication: [String], bootstrapped: Bool? = nil, trash: TrashPolicy? = nil, secureAccess: SecureAccess? = nil) {
+        self.serverId = serverId
         self.`protocol` = `protocol`
         self.minClientVersion = minClientVersion
         self.features = features

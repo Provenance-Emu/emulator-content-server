@@ -45,6 +45,7 @@ export interface Problem {
 }
 
 export interface Capabilities {
+  serverId?: string;
   protocol: ProtocolInfo;
   minClientVersion: string;
   features: FeatureFlags;

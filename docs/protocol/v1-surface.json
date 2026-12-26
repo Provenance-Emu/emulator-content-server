@@ -299,6 +299,7 @@
         "minClientVersion",
         "protocol",
         "secureAccess",
+        "serverId",
         "trash"
       ],
       "required": [

@@ -1,6 +1,7 @@
 import { API_MAJOR, API_MINOR, API_PATH } from './version.js';
 
 export interface Capabilities {
+  serverId?: string;
   protocol: {
     major: number;
     minor: number;
@@ -41,6 +42,7 @@ export interface Capabilities {
 }
 
 export function buildCapabilities(input: {
+  serverId?: string;
   maxUploadBytes: number;
   virtualFormats?: string[];
   bootstrapped?: boolean;
@@ -64,6 +66,7 @@ export function buildCapabilities(input: {
   };
 }): Capabilities {
   return {
+    ...(input.serverId ? { serverId: input.serverId } : {}),
     protocol: { major: API_MAJOR, minor: API_MINOR, path: API_PATH },
     minClientVersion: '0.1.0',
     features: {

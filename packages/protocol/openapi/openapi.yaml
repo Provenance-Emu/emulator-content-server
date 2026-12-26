@@ -3205,6 +3205,10 @@ components:
       type: object
       required: [protocol, minClientVersion, features, limits, authentication]
       properties:
+        serverId:
+          type: string
+          format: uuid
+          description: Stable server UUID matching the Bonjour id. Compare only after validating HTTPS.
         protocol: { $ref: '#/components/schemas/ProtocolInfo' }
         minClientVersion: { type: string }
         features: { $ref: '#/components/schemas/FeatureFlags' }

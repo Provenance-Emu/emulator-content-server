@@ -350,6 +350,7 @@ export function registerRoutes(
   app.get('/api/v1/capabilities', async () => {
     const policy = catalog.accessPolicy();
     return buildCapabilities({
+      serverId: catalog.server().serverId,
       maxUploadBytes: catalog.limits.maxUploadBytes,
       virtualFormats: context.virtual.formats(),
       bootstrapped: catalog.server().bootstrapped,

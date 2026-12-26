@@ -237,7 +237,13 @@ public struct DevicePairingInvitationView: View {
                 PairingScanner { code in
                     scanning = false
                     do {
-                        invitation = try DevicePairingClient.Invitation(qrCode: code)
+                        let scanned = try DevicePairingClient.Invitation(qrCode: code)
+                        invitation = nil
+                        run {
+                            let preferred = await scanned.preferringHTTPS()
+                            try Task.checkCancellation()
+                            invitation = preferred
+                        }
                         allowHTTP = false
                         token = nil
                         error = nil

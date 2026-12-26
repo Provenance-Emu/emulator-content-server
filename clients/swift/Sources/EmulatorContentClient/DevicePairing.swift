@@ -37,7 +37,7 @@ public struct DevicePairingClient: Sendable {
 
     /// An owner-created code from the server's home page.
     public struct Invitation: Equatable, Sendable {
-        public let origin: URL
+        public private(set) var origin: URL
         fileprivate let id: String
         fileprivate let pin: String
 
@@ -61,8 +61,16 @@ public struct DevicePairingClient: Sendable {
             self.pin = pin
         }
 
+        public func preferringHTTPS() async -> Self {
+            var invitation = self
+            invitation.origin = await ContentServerHTTPS.preferred(origin)
+            return invitation
+        }
+
         public func redeem(deviceName: String, allowHTTP: Bool) async throws -> String {
-            let client = try DevicePairingClient(origin: origin, allowHTTP: allowHTTP)
+            let endpoint = allowHTTP ? origin : await ContentServerHTTPS.preferred(origin)
+            try Task.checkCancellation()
+            let client = try DevicePairingClient(origin: endpoint, allowHTTP: allowHTTP)
             let claim = DevicePairingInvitationClaim(id: id, pin: pin, name: deviceName)
             let (data, status) = try await client.post("device-pairing/invitations/redeem", claim)
             if status == 404 { throw Failure.expired }
@@ -97,8 +105,11 @@ public struct DevicePairingClient: Sendable {
         config.urlCredentialStorage = nil
         config.timeoutIntervalForRequest = 15
         let transport = URLSession(configuration: config, delegate: NoPairingRedirects(), delegateQueue: nil)
+        let resolver = ContentServerHTTPS()
         self.init { route, body in
-            var request = URLRequest(url: origin.appending(path: "api/v1/\(route)"))
+            let selected = await resolver.endpoint(for: origin)
+            try Task.checkCancellation()
+            var request = URLRequest(url: selected.appending(path: "api/v1/\(route)"))
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = body

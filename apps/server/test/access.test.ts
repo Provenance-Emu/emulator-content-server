@@ -10,6 +10,8 @@ test('local network syncs without a password and only this machine edits account
   const dir = await mkdtemp(join(tmpdir(), 'ecs-access-'));
   const server = await openServer({ dataDir: dir, loginLimit: 20 });
   try {
+    const capabilities = await server.app.inject('/api/v1/capabilities');
+    assert.equal(capabilities.json().serverId, server.catalog.server().serverId);
     const bootstrap = issueToken();
     server.catalog.saveBootstrapHash(bootstrap.hash);
     const created = await server.app.inject({
