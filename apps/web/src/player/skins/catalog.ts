@@ -1,5 +1,7 @@
 import { boundedFetch, safeExternalUrl } from './network.js';
 import { skinSystem } from './types.js';
+
+const catalogBytes = 20 * 1024 * 1024;
 export interface CatalogEntry {
   id: string;
   name: string;
@@ -7,7 +9,7 @@ export interface CatalogEntry {
   systems: string[];
   downloadURL: string;
   thumbnailURL: string | null;
-  format: 'delta' | 'other';
+  format: 'delta' | 'manic' | 'other';
 }
 export interface SkinCatalog {
   entries: CatalogEntry[];
@@ -18,10 +20,10 @@ export interface CatalogCache {
   putCatalog(v: { text: string; time: number }): Promise<void>;
 }
 export function parseCatalog(text: string): SkinCatalog {
-  if (new TextEncoder().encode(text).length > 2 * 1024 * 1024)
+  if (new TextEncoder().encode(text).length > catalogBytes)
     throw Error('Catalog byte limit exceeded');
   const v = JSON.parse(text);
-  if (!v || !Array.isArray(v.skins) || v.skins.length > 5000) throw Error('Invalid skin catalog');
+  if (!v || !Array.isArray(v.skins) || v.skins.length > 16000) throw Error('Invalid skin catalog');
   const entries: CatalogEntry[] = [];
   let dropped = 0;
   const ids = new Set<string>();
@@ -60,7 +62,9 @@ export function parseCatalog(text: string): SkinCatalog {
         thumbnailURL,
         format: new URL(downloadURL).pathname.toLowerCase().endsWith('.deltaskin')
           ? 'delta'
-          : 'other',
+          : /\.manicskin$/i.test(new URL(downloadURL).pathname)
+            ? 'manic'
+            : 'other',
       });
     } catch {
       dropped++;
@@ -71,9 +75,10 @@ export function parseCatalog(text: string): SkinCatalog {
 export function thumbnailUrl(e: CatalogEntry): string | null {
   if (!e.thumbnailURL) return null;
   const u = new URL(e.thumbnailURL),
-    m = /^\/Provenance-Emu\/skins\/releases\/download\/thumbnails\/([a-f0-9]{16})\.png$/.exec(
-      u.pathname,
-    );
+    m =
+      /^\/Provenance-Emu\/skins\/releases\/download\/thumbnails(?:-\d+)?\/([a-f0-9]{16})\.png$/.exec(
+        u.pathname,
+      );
   if (u.hostname === 'github.com' && m)
     return `https://raw.githubusercontent.com/Provenance-Emu/skins/main/thumbnails/${m[1]}.png`;
   if (
@@ -84,20 +89,18 @@ export function thumbnailUrl(e: CatalogEntry): string | null {
   return null;
 }
 /** The first `limit` skins that match, and how many match in all. */
-export function catalogResults(
-  c: SkinCatalog,
-  query: string,
-  system: string,
-  format: string,
-  limit = 50,
-) {
+export function catalogResults(c: SkinCatalog, query: string, system: string, limit = 50) {
   const q = query.trim().toLowerCase().slice(0, 160),
-    all = c.entries.filter(
-      (e) =>
-        (!system || e.systems.includes(skinSystem(system))) &&
-        (format !== 'delta' || e.format === 'delta') &&
-        (!q || (e.name + ' ' + e.author).toLowerCase().includes(q)),
-    );
+    terms = q.split(/\s+/),
+    target = skinSystem(system),
+    all = c.entries.filter((entry) => {
+      if (target && !entry.systems.includes(target)) return false;
+      if (!q) return true;
+      const haystack = [entry.name, entry.author, ...entry.systems, entry.format]
+        .join(' ')
+        .toLowerCase();
+      return terms.every((term) => haystack.includes(term));
+    });
   return { items: all.slice(0, Math.max(1, Math.floor(limit) || 50)), total: all.length };
 }
 export async function loadCatalog(
@@ -116,11 +119,11 @@ export async function loadCatalog(
     stored = undefined;
   }
   for (const url of [
-    'https://emuskins.com/catalog.json',
+    'https://emuskins.com/catalog.min.json',
     'https://raw.githubusercontent.com/Provenance-Emu/skins/main/catalog.json',
   ])
     try {
-      const bytes = await boundedFetch(url, 2 * 1024 * 1024, signal, fetcher),
+      const bytes = await boundedFetch(url, catalogBytes, signal, fetcher),
         text = new TextDecoder('utf-8', { fatal: true }).decode(bytes),
         catalog = parseCatalog(text);
       let warning: string | null = null;

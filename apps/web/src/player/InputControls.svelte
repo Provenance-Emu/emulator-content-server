@@ -1,7 +1,7 @@
 <script lang="ts">
   import {onMount,tick} from 'svelte';
   import type {InputSession} from './input-session.js';
-  import {actions,type PadAction,type InputCapture,type CapturedBinding} from './input-model.js';
+  import {actions,keypadActions,type PadAction,type InputCapture,type CapturedBinding} from './input-model.js';
   import {createInputEngine} from './input-engine.js';
   import type {LayoutAction} from './layout.js';
   let {session,disabled=false}:{session:InputSession;disabled?:boolean}=$props();
@@ -29,6 +29,9 @@
   function bindWheel(e:WheelEvent){if(session.capture?.kind!=='mouse')return;e.preventDefault();const action=session.capture.action;void act(()=>session.bind(action,{kind:'mouse',mouse:e.deltaY<0?5:6}));}
   function geometry(field:'x'|'y'|'width'|'height',event:Event){if(!control)return;const value=Number((event.currentTarget as HTMLInputElement).value);if(!Number.isFinite(value))return;session.checkpoint();try{session.changeControl(control.id,{frame:{...control.frame,[field]:value}});}catch(error){session.fail(error);}}
   function setAction(event:Event){if(!control)return;const action=(event.currentTarget as HTMLSelectElement).value as LayoutAction;session.checkpoint();try{session.changeControl(control.id,{action,visual:{kind:'shape',shape:'circle',label:action.endsWith('Stick')?action:action.toUpperCase()}});}catch(error){session.fail(error);}}
+  function label(action:PadAction){return s.info.labels?.[s.port]?.[actions.indexOf(action)]||action.toUpperCase();}
+  function keyName(key?:string){return key?.replace(/^(Key|Digit)/,'')??'Unbound';}
+  function quickBind(action:PadAction){session.bindingAction=action;session.notify();void capture('keyboard');}
   function choose(id:string){session.selected=id;const c=session.representation.controls.find(c=>c.id===id);if(c&&actions.includes(c.action as PadAction))session.bindingAction=c.action as PadAction;session.notify();}
 </script>
 <section class="input-controls" aria-label="Input mappings" bind:this={inspector}>
@@ -41,6 +44,21 @@
       <button type="button" class:active={s.mode==='reference'} disabled={blocked} onclick={()=>session.setMode('reference')}>Reference</button>
       <button type="button" class:active={s.mode==='edit'} disabled={blocked} onclick={()=>session.beginEdit()}>Edit layout</button>
     </div>
+    {#if s.mode!=='edit'}
+    <h3>Keyboard · Player {s.port+1}</h3>
+    <p class="dim">Select a key, then press its replacement. Escape cancels. {s.info.labels?.[s.port]?.some(Boolean)?'The emulator’s button names appear above the keys.':'These are RetroPad buttons.'}</p>
+    {#if s.map.keyboardMode==='native'}<p>Native keyboard is on. Rebinding switches to mapped controls.</p>{/if}
+    <div class="input-diagram">
+      {#each actions as a,i}
+        <button type="button" class:pressed={!!((s.info.states[s.port]?.buttons??0)&(1<<i))} disabled={blocked} aria-label={'Remap '+label(a)} title={'RetroPad '+a.toUpperCase()} onclick={()=>quickBind(a)}>{label(a)}<small>{s.capture?.kind==='keyboard'&&s.capture.action===a?'Press key…':keyName(portMap.keys[a])}</small></button>
+      {/each}
+    </div>
+    {#if s.capture?.kind==='keyboard'}<p role="status">Press a key for {label(s.capture.action)} or Escape to cancel.</p>{/if}
+    <p role="status">{s.message}</p>
+    {#if s.failure}<p class="problem" role="alert">{s.failure}</p>{/if}
+    <p class="dim">Unassigned number keys go to the emulator, including the numeric keypad. Keypad support depends on the core. {#if s.info.labels?.[s.port]?.some(name=>/num(?:ber)?pad|keypad/i.test(name))}Try − and = for * and #.{/if}</p>
+    <div class="player-controls"><button type="button" disabled={blocked||!!s.capture} onclick={()=>act(()=>session.remember('core'))}>Remember for this core</button>{#if session.store.hasGame}<button type="button" disabled={blocked||!!s.capture} onclick={()=>act(()=>session.remember('game'))}>Remember for this game</button>{/if}</div>
+    {/if}
     <label><input type="checkbox" checked={s.showTouch} onchange={e=>{session.releaseAll();session.showTouch=e.currentTarget.checked;session.notify();}} /> Show touch controls</label>
     <div class="input-fields">
       <label>Player port<select aria-label="Player port" value={s.port} disabled={blocked} onchange={e=>session.setPort(Number(e.currentTarget.value))}>{#each [0,1,2,3] as port}<option value={port}>Port {port+1}</option>{/each}</select></label>
@@ -50,7 +68,7 @@
     </div>
     {#if s.info.deviceError}<p class="dim">{s.info.deviceError}</p>{:else if !s.info.devices.length}<p class="dim">Press a controller button to reveal it. Keyboard and touch controls work without a physical pad.</p>{/if}
     {#if s.models[s.port]}<p class="dim">Remembered model: {s.models[s.port]?.id}. Choose its current connection above; connection numbers are never saved.</p>{/if}
-    <p class="dim">Logical RetroPad labels. Multiplayer ports and native pointer support depend on the core.</p>
+    <p class="dim">Controller and mouse bindings use RetroPad labels. Multiplayer ports and native pointer support depend on the core.</p>
     <div class="input-diagram" aria-label="Mapping reference">
       {#each actions as action,i}
         <button type="button" class:pressed={!!((s.info.states[s.port]?.buttons??0)&(1<<i))} disabled={blocked} aria-label={`Configure ${action.toUpperCase()}`} onclick={()=>{const c=s.representation.controls.find(c=>c.action===action);if(c)choose(c.id);else{session.bindingAction=action;session.notify();}}}>{action.toUpperCase()}<small>{portMap.keys[action]??'—'}</small></button>
@@ -74,7 +92,7 @@
       <label>Control placement<select aria-label="Control placement" value={s.representation.placement} disabled={blocked} onchange={e=>{session.setPlacement(e.currentTarget.value as 'overlay'|'underlay');}}><option value="overlay">Overlay</option><option value="underlay">Underlay / skin layout</option></select></label>
       <p class="dim">Game window and controls share one reference plane. Underlay presets reserve space below the game.</p>
       {#if control}
-        <label>Logical action<select aria-label="Logical action" value={control.action} disabled={blocked} onchange={setAction}>{#each [...actions,'leftStick','rightStick'] as action}<option value={action}>{action}</option>{/each}</select></label>
+        <label>Logical action<select aria-label="Logical action" value={control.action} disabled={blocked} onchange={setAction}>{#each [...actions,...keypadActions,'leftStick','rightStick'] as action}<option value={action}>{action}</option>{/each}</select></label>
         <div class="input-geometry">{#each ['x','y','width','height'] as field}<label>Control {field}<input type="number" step="1" min={field==='x'||field==='y'?0:20} value={Math.round(control.frame[field as keyof typeof control.frame])} disabled={blocked} onchange={e=>geometry(field as 'x'|'y'|'width'|'height',e)} /></label>{/each}</div>
         <label>Control opacity<input type="range" min="0.25" max="1" step="0.05" value={control.opacity} disabled={blocked} oninput={e=>{if(control){session.checkpoint();try{session.changeControl(control.id,{opacity:Number(e.currentTarget.value)});}catch(error){session.fail(error);}}}} /></label>
       {/if}
@@ -82,10 +100,8 @@
       <div class="player-controls"><button type="button" disabled={blocked} onclick={()=>session.restorePreset('compact')}>Compact preset</button><button type="button" disabled={blocked} onclick={()=>session.restorePreset('standard')}>Standard preset</button></div>
       <div class="player-controls"><button type="button" disabled={blocked} onclick={()=>session.applyEdit()}>Apply layout</button><button type="button" disabled={s.busy} onclick={()=>session.cancelEdit()}>Cancel edits</button></div>
     {/if}
-    <div class="player-controls"><button type="button" disabled={blocked||s.mode==='edit'} onclick={()=>act(()=>session.remember('core'))}>Remember for this core</button>{#if session.store.hasGame}<button type="button" disabled={blocked||s.mode==='edit'} onclick={()=>act(()=>session.remember('game'))}>Remember for this game</button>{/if}</div>
     <div class="player-controls"><button type="button" disabled={blocked} onclick={()=>act(()=>session.clearPreferences('core'))}>Clear core input preferences</button>{#if session.store.hasGame}<button type="button" disabled={blocked} onclick={()=>act(()=>session.clearPreferences('game'))}>Clear game input preferences</button>{/if}</div>
     <p class="dim">Local to this browser and exact build. Changes remain session-only until remembered. Skin imports use the same layout editor. Original artwork stays intact.</p>
   {/if}
-  <p role="status">{s.message}</p>
-  {#if s.failure}<p class="problem" role="alert">{s.failure}</p>{/if}
+  {#if !s.ready||s.mode==='edit'}{#if s.failure}<p class="problem" role="alert">{s.failure}</p>{/if}{/if}
 </section>

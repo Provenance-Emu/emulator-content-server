@@ -174,3 +174,60 @@ test('inactive, invalid and capture releases stay immediate during watchdog grac
     f.close();
   }
 });
+
+test('unbound keypad keys reach any native core while mapped keys stay on the pad', () => {
+  const f = browserFixture();
+  try {
+    f.axis();
+    f.axis();
+    f.adapter.afterFrame();
+    f.packet(null);
+    const key = (code: string, type = 'keydown') =>
+      dispatchEvent(Object.assign(new Event(type, { cancelable: true }), { code }));
+    for (const code of ['Digit7', 'Numpad0', 'Minus', 'Equal']) {
+      assert.equal(key(code), true, code);
+      assert.equal(key(code, 'keyup'), true);
+    }
+    assert.equal(key('KeyS'), false);
+    assert.equal(key('KeyF'), false);
+    const map = defaultMapping();
+    map.ports[0]!.keys.a = 'Digit7';
+    f.adapter.configure(map, [null, null, null, null]);
+    f.packet(null);
+    assert.equal(key('Digit7'), false);
+  } finally {
+    f.close();
+  }
+});
+
+test('core keypad descriptions route keyboard and skin digits without a system list', () => {
+  const f = browserFixture();
+  try {
+    f.axis();
+    f.axis();
+    f.adapter.afterFrame();
+    f.packet(null);
+    const describe = f.adapter.describe;
+    describe('[INFO] [Environ] SET_INPUT_DESCRIPTORS.');
+    describe('[DEBUG] Port 1:');
+    describe('[DEBUG]    "X Button (Top)" => "Numpad 0"');
+    describe('[DEBUG] Port 2:');
+    describe('[DEBUG]    "Y Button (Left)" => "Keypad 7"');
+    assert.equal(f.adapter.info().labels?.[0]?.[9], 'Numpad 0');
+    assert.equal(
+      dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { code: 'Digit0' })),
+      false,
+    );
+    assert.equal(f.adapter.info().states[0]?.buttons, 1 << 9);
+    f.adapter.packet({
+      sequence: 2,
+      active: true,
+      sources: [{ id: 'skin', port: 1, buttons: 0, axes: [0, 0, 0, 0], keypad: 'num7' }],
+    });
+    assert.equal(f.adapter.info().states[1]?.buttons, 1 << 1);
+    describe('[INFO] [Environ] SET_INPUT_DESCRIPTORS.');
+    assert.equal(f.adapter.info().labels?.[0]?.[9], '');
+  } finally {
+    f.close();
+  }
+});

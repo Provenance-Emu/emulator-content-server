@@ -43,7 +43,7 @@ export async function readSkinArchive(
       const n = path(e.directory ? e.filename.replace(/\/$/, '') : e.filename).toLowerCase();
       if (names.has(n)) throw Error('Ambiguous archive names');
       names.add(n);
-      if (/\.(zip|deltaskin|7z|rar)$/i.test(e.filename))
+      if (/\.(zip|deltaskin|manicskin|7z|rar)$/i.test(e.filename))
         throw Error('Nested archives are not supported');
       if (e.encrypted || e.symlink || ![0, 8].includes(e.compressionMethod))
         throw Error('Unsupported encrypted, linked or compressed archive entry');

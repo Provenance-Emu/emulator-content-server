@@ -1,4 +1,4 @@
-import { actions, type PadAction } from '../input-model.js';
+import { actions, type KeypadAction, keypadActions, type PadAction } from '../input-model.js';
 import {
   defaultLayout,
   type LayoutControl,
@@ -142,7 +142,9 @@ export function convertDelta(
             input.every((v) => typeof v === 'string')
           ) {
             const values = input as string[];
-            if (values.every((v) => actions.includes(v as PadAction))) {
+            if (values.length === 1 && keypadActions.includes(values[0] as KeypadAction)) {
+              action = values[0] as KeypadAction;
+            } else if (values.every((v) => actions.includes(v as PadAction))) {
               buttons = [...new Set(values)] as PadAction[];
               action = buttons.length === 1 ? buttons[0] : 'combo';
             } else if (values.every((v) => hostActions.has(v))) {

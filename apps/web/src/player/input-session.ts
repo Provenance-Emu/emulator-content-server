@@ -5,6 +5,7 @@ import {
   type InputCapture,
   type InputInfo,
   type InputSource,
+  type KeypadAction,
   type MappingConfig,
   type PadAction,
 } from './input-model.js';
@@ -153,7 +154,7 @@ export class InputSession {
       this.fail(error);
     }
   }
-  touch(id: string, buttons: number, axes = [0, 0, 0, 0]) {
+  touch(id: string, buttons: number, axes = [0, 0, 0, 0], keypad?: KeypadAction) {
     if (!this.ready || this.presentationBusy || this.mode !== 'play' || this.capture) return;
     if (!this.sources.has(id) && this.sources.size >= 16) return;
     const previous = this.sources.get(id);
@@ -161,10 +162,11 @@ export class InputSession {
       previous &&
       previous.port === this.port &&
       previous.buttons === buttons &&
+      previous.keypad === keypad &&
       previous.axes.every((n, i) => n === axes[i])
     )
       return;
-    this.sources.set(id, { id, port: this.port, buttons, axes });
+    this.sources.set(id, { id, port: this.port, buttons, axes, ...(keypad ? { keypad } : {}) });
     this.send();
   }
   endTouch(id: string, cancel = false) {
@@ -362,7 +364,14 @@ export class InputSession {
         }
     }
     await this.cancelCapture();
-    await this.update({ [`${field}.${this.port}.${action}`]: binding ? value : null });
+    await this.update({
+      [`${field}.${this.port}.${action}`]: binding ? value : null,
+      ...(binding?.kind === 'keyboard'
+        ? { keyboardMode: 'pad' }
+        : binding?.kind === 'mouse'
+          ? { mouseMode: 'pad' }
+          : {}),
+    });
   }
   async assign(index: number | null) {
     if (index !== null && this.assignments.some((n, p) => p !== this.port && n === index))

@@ -77,3 +77,17 @@ test('animated PNG artwork is rejected before decoding multiple frames', async (
     /animated/i,
   );
 });
+
+test('keypad skin controls stay playable independent of the system identifier', async () => {
+  const info = skinInfo();
+  const items = info.representations.iphone.edgeToEdge.portrait.items;
+  items.push({ inputs: ['pound'], frame: { x: 230, y: 360, width: 40, height: 40 } });
+  for (const [index, action] of ['num0', 'num9', 'star', 'pound'].entries())
+    items[index]!.inputs = [action];
+  const selection = selectSkinLayout(await readSkinArchive(await skinZip(info)), {});
+  assert.equal(selection.live, true);
+  assert.deepEqual(
+    selection.layout.representations.portrait.controls.slice(0, 4).map((c) => c.action),
+    ['num0', 'num9', 'star', 'pound'],
+  );
+});

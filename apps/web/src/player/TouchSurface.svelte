@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import type { InputSession } from './input-session.js';
-  import { actionBit, touchStickAxes, type PadAction } from './input-model.js';
+  import { actionBit, keypadActions, type KeypadAction, touchStickAxes, type PadAction } from './input-model.js';
   import { fitLayout,hitRect,transformRect,controlLabel,controlButtons,type LayoutControl,type Rect } from './layout.js';
   let {session,stage,gameMount,assets={}}:{session:InputSession;stage:HTMLElement;gameMount:HTMLElement;assets?:Record<string,string>}=$props();
   let revision=$state(0),width=$state(0),height=$state(0);
@@ -19,6 +19,7 @@
   $effect(()=>{revision;if(!session.ready)return;const screen=transformRect(representation.screens[0]!.frame,fit);const styles={position:'absolute',left:screen.x+'px',top:screen.y+'px',width:screen.width+'px',height:screen.height+'px'};for(const [key,value] of Object.entries(styles))if(gameMount.style.getPropertyValue(key)!==value)gameMount.style.setProperty(key,value);});
   function start(e:PointerEvent,c:LayoutControl,resize=false){if(!session.ready||!session.showTouch)return;if(session.mode==='reference'){session.selected=c.id;session.notify();return;}if(e.button!==0)return;e.preventDefault();session.selected=c.id;session.notify();if(editing)session.checkpoint();const target=e.currentTarget as HTMLElement;try{target.setPointerCapture(e.pointerId);}catch{return;}pointers.set(e.pointerId,{id:'pointer-'+e.pointerId,control:c,startX:e.clientX,startY:e.clientY,frame:{...c.frame},resize});if(!editing){session.heartbeat(!document.hidden&&document.hasFocus());play(e,c);}}
   function play(e:PointerEvent,c:LayoutControl){const source='pointer-'+e.pointerId;const axes=[0,0,0,0];let buttons=0;
+    if(keypadActions.includes(c.action as KeypadAction)){session.touch(source,0,axes,c.action as KeypadAction);return;}
     if(c.action==='leftStick'||c.action==='rightStick'){const r=transformRect(c.frame,fit),bounds=stage.getBoundingClientRect(),config=session.map.ports[session.port];if(!config)return;session.touch(source,0,touchStickAxes((e.clientX-bounds.left-r.x-r.width/2)/(r.width/2),(e.clientY-bounds.top-r.y-r.height/2)/(r.height/2),c.action==='rightStick',config));return;}
     else if(c.action==='dpad'){const r=transformRect(c.frame,fit),bounds=stage.getBoundingClientRect(),x=(e.clientX-bounds.left-r.x-r.width/2)/(r.width/2),y=(e.clientY-bounds.top-r.y-r.height/2)/(r.height/2);if(Math.abs(x)<=1.4&&Math.abs(y)<=1.4){if(x<-.3)buttons|=actionBit('left');if(x>.3)buttons|=actionBit('right');if(y<-.3)buttons|=actionBit('up');if(y>.3)buttons|=actionBit('down');}}
     else buttons=controlButtons(c).reduce((mask,a)=>mask|actionBit(a),0);

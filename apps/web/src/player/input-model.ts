@@ -36,7 +36,23 @@ export interface MappingConfig {
   mouseMode: 'pad' | 'native';
   ports: PortMapping[];
 }
+export const keypadActions = [
+  'num0',
+  'num1',
+  'num2',
+  'num3',
+  'num4',
+  'num5',
+  'num6',
+  'num7',
+  'num8',
+  'num9',
+  'star',
+  'pound',
+] as const;
+export type KeypadAction = (typeof keypadActions)[number];
 export interface InputSource {
+  keypad?: KeypadAction;
   id: string;
   port: number;
   buttons: number;
@@ -66,6 +82,7 @@ export interface CapturedBinding {
   pad?: PadBinding;
 }
 export interface InputInfo {
+  labels?: string[][];
   supported: boolean;
   ready: boolean;
   devices: DeviceSummary[];
@@ -113,6 +130,10 @@ export function verifiedInputBuild(core: BrowserCore): boolean {
     (core.runtime === 'retroarch-emscripten-esm' &&
       [
         [
+          '18e98d8ad251363d509782023e34b2b7bffa3a4048856ebe922a2957c9c2531b',
+          'fff4746e146f15ea968edeb8ece6c1b8558ab5fe8819ec50814359ac52e7cc27',
+        ],
+        [
           '51cb1b66fc012518164808de6abd8d4574a5a87744130ffe354e65da6014590c',
           'f194d6674d31e367c4e004078015d04aa58b5fa48f87d1e4cb2333277aa8b2f5',
         ],
@@ -156,6 +177,10 @@ export function nativeInputConfig(): string {
         );
   }
   for (const key of [
+    'volume_up',
+    'volume_down',
+    'audio_mute',
+    'toggle_fullscreen',
     'save_state',
     'load_state',
     'state_slot_increase',

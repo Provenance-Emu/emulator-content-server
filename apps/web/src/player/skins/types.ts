@@ -58,6 +58,8 @@ export function skinSystem(value: string): string {
   return (
     (
       {
+        jaguarcd: 'jaguar',
+        atarijaguar: 'jaguar',
         gb: 'gbc',
         gameboy: 'gbc',
         gameboycolor: 'gbc',

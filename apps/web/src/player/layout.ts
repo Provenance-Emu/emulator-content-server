@@ -1,4 +1,4 @@
-import { actions, type PadAction } from './input-model.js';
+import { actions, type KeypadAction, keypadActions, type PadAction } from './input-model.js';
 export interface Rect {
   x: number;
   y: number;
@@ -9,7 +9,7 @@ export interface ReferenceSize {
   width: number;
   height: number;
 }
-export type LayoutAction = PadAction | 'leftStick' | 'rightStick' | 'dpad' | 'combo';
+export type LayoutAction = PadAction | KeypadAction | 'leftStick' | 'rightStick' | 'dpad' | 'combo';
 export interface LayoutControl {
   id: string;
   action: LayoutAction;
@@ -170,7 +170,9 @@ export function validateLayout(value: unknown): ControllerLayout {
       if (
         !id(c.id) ||
         seen.has(c.id) ||
-        ![...actions, 'leftStick', 'rightStick', 'dpad', 'combo'].includes(c.action) ||
+        ![...actions, ...keypadActions, 'leftStick', 'rightStick', 'dpad', 'combo'].includes(
+          c.action,
+        ) ||
         !finite(c.opacity) ||
         c.opacity < 0.25 ||
         c.opacity > 1 ||

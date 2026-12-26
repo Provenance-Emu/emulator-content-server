@@ -76,7 +76,33 @@ export function installInputAdapter(
   }
   const identity = (p: Gamepad) =>
     [p.id.slice(0, 180), p.mapping, p.buttons.length, p.axes.length].join('|');
+  // The guest keyboard is shared by all ports. Only emit the twelve known
+  // keypad keys, and release each when its last pointer leaves the skin.
+  let skinKeys = new Set<string>();
+  function syncKeypad(next = new Set<string>()) {
+    function send(name: string, type: string) {
+      const digit = name.slice(3);
+      const [code, key, keyCode] =
+        name === 'star'
+          ? (['Minus', '-', 189] as const)
+          : name === 'pound'
+            ? (['Equal', '=', 187] as const)
+            : ([`Digit${digit}`, digit, 48 + Number(digit)] as const);
+      canvas.dispatchEvent(
+        new KeyboardEvent(type, { key, code, keyCode, which: keyCode, bubbles: true }),
+      );
+    }
+    flushing = true;
+    try {
+      for (const key of skinKeys) if (!next.has(key)) send(key, 'keyup');
+      for (const key of next) if (!skinKeys.has(key)) send(key, 'keydown');
+      skinKeys = next;
+    } finally {
+      flushing = false;
+    }
+  }
   function flushKeys() {
+    syncKeypad();
     flushing = true;
     for (const e of rawKeys.values())
       canvas.dispatchEvent(
@@ -220,7 +246,43 @@ export function installInputAdapter(
     Object.defineProperty(e, 'gamepad', { value: pad });
     dispatchEvent(e);
   }
+  // RetroArch describes the active device after SET_INPUT_DESCRIPTORS.
+  // Restrict untrusted text to display labels in fixed RetroPad slots.
+  const labels = Array.from({ length: 4 }, () => Array<string>(16).fill(''));
+  let descriptorPort = -1,
+    remaining = 0;
+  function describe(line: string) {
+    if (line.includes('[Environ] SET_INPUT_DESCRIPTORS.')) {
+      for (const row of labels) row.fill('');
+      descriptorPort = -1;
+      remaining = 128;
+      return;
+    }
+    if (!remaining || line.length > 256) return;
+    remaining--;
+    const port = /^\[DEBUG\]\s+Port (\d+):\s*$/.exec(line);
+    if (port) {
+      descriptorPort = Number(port[1]) - 1;
+      return;
+    }
+    const row = labels[descriptorPort];
+    if (!row) return;
+    const pair =
+      /^\[DEBUG\]\s+"(?:D-Pad )?([A-Za-z0-9]+)(?: Button(?: \([^"]*\))?)?" => "([^"]{1,64})"\s*$/.exec(
+        line,
+      );
+    if (!pair || [...pair[2]!].some((c) => c.charCodeAt(0) < 32)) return;
+    const index = names.indexOf(pair[1]!.toLowerCase());
+    if (index >= 0) row[index] = pair[2]!.trim();
+  }
   const isReady = () => installed && started && polls > 1 && frames > 0;
+  function keypadButton(port: number, key: string) {
+    const digit = key === 'star' ? '*' : key === 'pound' ? '#' : key.slice(-1);
+    const index = labels[port]?.findIndex(
+      (label) => /^(?:(?:num(?:ber)?\s*pad|key\s*pad)\s*)?([0-9*#])$/i.exec(label)?.[1] === digit,
+    );
+    return index === undefined || index < 0 ? 0 : 1 << index;
+  }
   function keydown(e: KeyboardEvent) {
     if (flushing) return;
     if (e.repeat && !keys.has(e.code)) {
@@ -244,6 +306,29 @@ export function installInputAdapter(
       return;
     }
     if (!isReady()) return;
+    // Keypads can be a second device alongside the pad. Explicit bindings win.
+    if (
+      engine.active &&
+      !capture &&
+      document.activeElement === canvas &&
+      /^(Digit[0-9]|Numpad[0-9]|NumpadMultiply|NumpadDivide|Minus|Equal)$/.test(e.code) &&
+      !map.ports.some((port) => Object.values(port.keys).includes(e.code))
+    ) {
+      const key = ['Minus', 'NumpadDivide'].includes(e.code)
+        ? 'star'
+        : ['Equal', 'NumpadMultiply'].includes(e.code)
+          ? 'pound'
+          : e.code;
+      const button = map.keyboardMode === 'pad' ? keypadButton(0, key) : 0;
+      if (button) {
+        engine.source(`key:${e.code}:0`, 0, button, [0, 0, 0, 0]);
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
+      rawKeys.set(e.code, e);
+      return;
+    }
     if (engine.validKey(e.code) && (map.keyboardMode === 'pad' || !engine.active || capture)) {
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -271,7 +356,7 @@ export function installInputAdapter(
   function keyup(e: KeyboardEvent) {
     if (flushing) return;
     keys.delete(e.code);
-    rawKeys.delete(e.code);
+    if (rawKeys.delete(e.code)) return;
     for (let p = 0; p < 4; p++) engine.clear(`key:${e.code}:${p}`);
     if (
       isReady() &&
@@ -468,7 +553,19 @@ export function installInputAdapter(
     },
     packet(value: TouchPacket) {
       if (value?.active === false) release();
-      engine.packet(value, performance.now());
+      try {
+        if (engine.packet(value, performance.now(), keypadButton))
+          syncKeypad(
+            new Set(
+              value.sources.flatMap((s) =>
+                s.keypad && !keypadButton(s.port, s.keypad) ? [s.keypad] : [],
+              ),
+            ),
+          );
+      } catch (error) {
+        release();
+        throw error;
+      }
     },
     capture(value: InputCapture | null) {
       if (
@@ -485,9 +582,11 @@ export function installInputAdapter(
       captured = null;
       captureNeutral = false;
     },
+    describe,
     info(): InputInfo {
       poll();
       return {
+        labels,
         supported: installed,
         ready: isReady(),
         assignments: [...assignments],

@@ -355,6 +355,65 @@ for (const entry of cases) {
       await expect(page.locator('iframe')).toHaveAttribute('sandbox', 'allow-scripts');
       const frame = page.frames().find((f) => f.url().includes('/play/sandbox.html'));
       if (!frame) throw new Error('Runtime frame is missing');
+      if (entry.profile === 'org.libretro.virtualjaguar') {
+        await page.getByRole('button', { name: 'Controls', exact: true }).click();
+        const zero = page.getByRole('button', { name: 'Remap Numpad 0', exact: true });
+        await expect(zero).toBeEnabled({ timeout: 10000 });
+        await expect(zero).toContainText('S');
+        await zero.click();
+        await page.keyboard.press('f');
+        await expect(zero).toContainText('F');
+        await page
+          .getByLabel('Input mappings')
+          .getByRole('button', { name: 'Back to game', exact: true })
+          .click();
+        await page.keyboard.down('0');
+        try {
+          await expect(zero).toHaveClass(/pressed/);
+        } finally {
+          await page.keyboard.up('0');
+        }
+        await expect(zero).not.toHaveClass(/pressed/);
+        await page.keyboard.down('f');
+        try {
+          await expect(zero).toHaveClass(/pressed/);
+          expect(await frame.evaluate(() => !!document.fullscreenElement)).toBe(false);
+        } finally {
+          await page.keyboard.up('f');
+        }
+        if (entry.filename === 'original.cdi') {
+          await page.route('https://emuskins.com/catalog.min.json', (route) =>
+            route.fulfill({
+              headers: { 'access-control-allow-origin': '*' },
+              json: {
+                skins: [
+                  {
+                    id: 'example',
+                    systems: ['jaguar'],
+                    name: 'Sample keypad',
+                    downloadURL:
+                      'https://github.com/Provenance-Emu/skins/releases/download/mirror/example.manicskin',
+                  },
+                ],
+              },
+            }),
+          );
+          await page.getByRole('button', { name: 'Import or browse skins' }).click();
+          const dialog = page.getByRole('dialog', { name: 'Skin library' });
+          await dialog.getByRole('button', { name: 'Browse emuskins' }).click();
+          await expect(dialog.getByText('Sample keypad', { exact: true })).toBeVisible();
+          await expect(dialog.getByRole('link', { name: 'Edit a copy' })).toHaveAttribute(
+            'href',
+            'https://emuskins.com/edit.html?skin=example',
+          );
+          await dialog.getByLabel('Search skins').fill('nothing');
+          await expect(dialog.getByText(/No skins found/)).toBeVisible();
+          await dialog.getByRole('button', { name: 'Show all skins' }).click();
+          await expect(dialog.getByText('Sample keypad', { exact: true })).toBeVisible();
+          await dialog.getByRole('button', { name: 'Close skins' }).click();
+        }
+        await saves.click();
+      }
       const needle = [...entry.needle];
       const { guestAddress, counterAddress, littleEndian } = entry;
       const counters = () =>

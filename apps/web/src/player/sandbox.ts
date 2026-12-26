@@ -392,6 +392,15 @@ export const importIsolatedRuntime: RuntimeImporter = async (
             const info = (await rpc('input-info')) as InputInfo;
             if (
               !info ||
+              (info.labels !== undefined &&
+                (!Array.isArray(info.labels) ||
+                  info.labels.length !== 4 ||
+                  info.labels.some(
+                    (row) =>
+                      !Array.isArray(row) ||
+                      row.length !== 16 ||
+                      row.some((label) => typeof label !== 'string' || label.length > 64),
+                  ))) ||
               typeof info.supported !== 'boolean' ||
               typeof info.ready !== 'boolean' ||
               !Array.isArray(info.devices) ||

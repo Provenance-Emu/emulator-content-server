@@ -35,7 +35,7 @@ export function directSkinUrl(value: string) {
     !u.pathname.startsWith('/Provenance-Emu/skins/')
   )
     throw Error('Unsupported raw skin repository');
-  if (u.hostname === 'emuskins.com' && u.pathname !== '/catalog.json')
+  if (u.hostname === 'emuskins.com' && !['/catalog.json', '/catalog.min.json'].includes(u.pathname))
     throw Error('Unsupported catalog path');
   if (u.hostname === 'deltastyles.com' && !u.pathname.startsWith('/files/skins/'))
     throw Error('Unsupported download path');

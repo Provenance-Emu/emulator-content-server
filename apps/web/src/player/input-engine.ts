@@ -72,7 +72,11 @@ export function createInputEngine() {
     sources.delete(id);
     if (immediate) pending.delete(id);
   }
-  function packet(value: TouchPacket, now: number) {
+  function packet(
+    value: TouchPacket,
+    now: number,
+    keypadButton?: (port: number, key: string) => number,
+  ) {
     try {
       if (
         !value ||
@@ -96,6 +100,8 @@ export function createInputEngine() {
           !Number.isInteger(s.buttons) ||
           s.buttons < 0 ||
           s.buttons > 65535 ||
+          (s.keypad !== undefined &&
+            (typeof s.keypad !== 'string' || !/^(num[0-9]|star|pound)$/.test(s.keypad))) ||
           !axesValid(s.axes)
         )
           throw Error('Invalid touch state');
@@ -122,7 +128,9 @@ export function createInputEngine() {
         if (
           value.sources.length === 0 ||
           (watchdogRearm &&
-            value.sources.every((s) => s.buttons === 0 && s.axes.every((n) => n === 0)))
+            value.sources.every(
+              (s) => !s.keypad && s.buttons === 0 && s.axes.every((n) => n === 0),
+            ))
         ) {
           armed = true;
           watchdogRearm = false;
@@ -131,7 +139,14 @@ export function createInputEngine() {
       for (const id of value.cancelled ?? []) clear(`touch:${id}`, true);
       const ids = new Set(value.sources.map((s) => `touch:${s.id}`));
       for (const id of sources.keys()) if (id.startsWith('touch:') && !ids.has(id)) clear(id);
-      for (const s of value.sources) source(`touch:${s.id}`, s.port, s.buttons, s.axes);
+      for (const s of value.sources)
+        source(
+          `touch:${s.id}`,
+          s.port,
+          s.buttons | (s.keypad && keypadButton ? keypadButton(s.port, s.keypad) : 0),
+          s.axes,
+        );
+      return true;
     } catch (error) {
       active = false;
       armed = false;

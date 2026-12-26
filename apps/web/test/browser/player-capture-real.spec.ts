@@ -468,7 +468,7 @@ test('real core preserves captures, saves and settings while keyboard, mouse, co
     const skins = page.getByRole('region', { name: 'Skins', exact: true });
     await skins.getByRole('button', { name: 'Import or browse skins', exact: true }).click();
     const skinDialog = page.getByRole('dialog', { name: 'Skin library', exact: true });
-    await skinDialog.getByLabel('Import .deltaskin', { exact: true }).setInputFiles({
+    await skinDialog.getByLabel('Import skin', { exact: true }).setInputFiles({
       name: 'generated.deltaskin',
       mimeType: 'application/octet-stream',
       buffer: Buffer.from(await skinZip()),
@@ -488,7 +488,7 @@ test('real core preserves captures, saves and settings while keyboard, mouse, co
     await skins.getByRole('button', { name: 'Import or browse skins', exact: true }).click();
     const pdfInfo = skinInfo('art.pdf');
     pdfInfo.name = 'Generated PDF';
-    await skinDialog.getByLabel('Import .deltaskin', { exact: true }).setInputFiles({
+    await skinDialog.getByLabel('Import skin', { exact: true }).setInputFiles({
       name: 'generated-pdf.deltaskin',
       mimeType: 'application/octet-stream',
       buffer: Buffer.from(await skinZip(pdfInfo, { 'art.pdf': skinPdf() })),
@@ -526,7 +526,7 @@ test('real core preserves captures, saves and settings while keyboard, mouse, co
           : 'https://raw.githubusercontent.com/Provenance-Emu/skins/main/skins/generated.deltaskin',
       thumbnailURL: null,
     }));
-    await page.route('https://emuskins.com/catalog.json', (r) =>
+    await page.route('https://emuskins.com/catalog.min.json', (r) =>
       r.fulfill({
         contentType: 'application/json',
         headers: { 'access-control-allow-origin': '*' },
@@ -559,8 +559,8 @@ test('real core preserves captures, saves and settings while keyboard, mouse, co
         exact: true,
       }),
     ).toHaveAttribute('href', catalogEntries[1]!.downloadURL);
-    await page.unroute('https://emuskins.com/catalog.json');
-    await page.route('https://emuskins.com/catalog.json', (r) =>
+    await page.unroute('https://emuskins.com/catalog.min.json');
+    await page.route('https://emuskins.com/catalog.min.json', (r) =>
       r.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' }, body: 'offline' }),
     );
     await skinDialog.getByRole('button', { name: 'Refresh catalog', exact: true }).click();

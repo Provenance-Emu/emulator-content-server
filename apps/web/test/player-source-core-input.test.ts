@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { WebPlayerDescriptor } from '@ecs/client';
-import { verifiedInputBuild } from '../src/player/input-model.js';
+import { nativeInputConfig, verifiedInputBuild } from '../src/player/input-model.js';
 
 test('source cores enable the native input bridge only for the qualified binary pairs', () => {
   for (const [id, loader, wasm] of [
+    [
+      'virtualjaguar',
+      '18e98d8ad251363d509782023e34b2b7bffa3a4048856ebe922a2957c9c2531b',
+      'fff4746e146f15ea968edeb8ece6c1b8558ab5fe8819ec50814359ac52e7cc27',
+    ],
     [
       'mupen64plus-next',
       '51cb1b66fc012518164808de6abd8d4574a5a87744130ffe354e65da6014590c',
@@ -47,4 +52,9 @@ test('source cores enable the native input bridge only for the qualified binary 
       false,
     );
   }
+});
+
+test('player owns mute and fullscreen shortcuts', () => {
+  for (const key of ['audio_mute', 'toggle_fullscreen'])
+    assert.ok(nativeInputConfig().includes('input_' + key + ' = "nul"'));
 });

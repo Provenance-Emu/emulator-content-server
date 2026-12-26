@@ -26,10 +26,10 @@ test('catalog skips malformed records, normalizes systems and shows fifty before
   assert.equal(c.entries.length, 53);
   assert.equal(c.dropped, 2);
   assert.equal(c.entries[0]?.systems[0], 'nes');
-  assert.equal(catalogResults(c, '', 'nes', 'delta').items.length, 50);
-  assert.equal(catalogResults(c, '', 'nes', 'delta', 100).items.length, 53);
-  assert.equal(catalogResults(c, '', 'nes', 'delta', 100).total, 53);
-  assert.equal(catalogResults(c, 'Pebble 12', 'nes', 'delta').total, 1);
+  assert.equal(catalogResults(c, '', 'nes').items.length, 50);
+  assert.equal(catalogResults(c, '', 'nes', 100).items.length, 53);
+  assert.equal(catalogResults(c, '', 'nes', 100).total, 53);
+  assert.equal(catalogResults(c, 'Pebble 12', 'nes').total, 1);
   assert.equal(
     thumbnailUrl(c.entries[0]!),
     'https://raw.githubusercontent.com/Provenance-Emu/skins/main/thumbnails/7335d72cce544432.png',
@@ -83,4 +83,23 @@ test('offline catalog returns stale cache and fresh cache avoids networking', as
   cache.time = 100_000_000;
   await loadCatalog(storage, false, undefined, offline, 100_000_001);
   assert.equal(calls, 2);
+});
+
+test('current-size catalogs include Manic skins for Jaguar CD even without search text', () => {
+  const skin = {
+    ...entry(0),
+    name: 'Paw',
+    systems: ['jaguar'],
+    downloadURL: 'https://deltastyles.com/files/skins/648/jp-keypad.manicskin',
+    thumbnailURL: entry(0).thumbnailURL.replace('thumbnails/', 'thumbnails-10/'),
+  };
+  const c = parseCatalog(
+    JSON.stringify({ skins: [skin, ...Array.from({ length: 9500 }, (_, i) => entry(i + 1))] }),
+  );
+  const result = catalogResults(c, '', 'com.provenance.jaguarcd');
+  assert.equal(result.total, 1);
+  assert.equal(result.items[0]?.format, 'manic');
+  assert.ok(thumbnailUrl(result.items[0]!));
+  assert.equal(catalogResults(c, 'Jaguar Paw', '').total, 1);
+  assert.equal(catalogResults(c, 'missing', 'jaguar').total, 0);
 });

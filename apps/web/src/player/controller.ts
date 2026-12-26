@@ -82,8 +82,6 @@ const config = [
   // Frontend warnings and errors, and the core's own account of what it loaded, so a game that
   // stops says why.
   'log_verbosity = "true"',
-  'frontend_log_level = "2"',
-  'libretro_log_level = "1"',
 ].join('\n');
 
 export async function startPlayer(
@@ -214,7 +212,10 @@ export async function startPlayer(
     await runtime.FS.writeFile(
       paths.config,
       new TextEncoder().encode(
-        config + (verifiedInputBuild(prepared.core) ? `\n${nativeInputConfig()}` : ''),
+        config +
+          (verifiedInputBuild(prepared.core)
+            ? `\nfrontend_log_level = "0"\nlibretro_log_level = "0"\n${nativeInputConfig()}`
+            : '\nfrontend_log_level = "2"\nlibretro_log_level = "1"'),
       ),
     );
     await runtime.FS.writeFile(

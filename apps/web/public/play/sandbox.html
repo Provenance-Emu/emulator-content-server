@@ -77,6 +77,11 @@
   // stopped is sent even when chatter has used up this second's allowance.
   const problemLine = /error|exception|abort|fatal|fail|unreachable|out of memory|shut ?down|unsupported|unhandled|invalid|not found|cannot|could ?n.t/i;
   const log = (value) => {
+    if(inputAdapter && typeof value==='string'){
+      inputAdapter.describe(value);
+      // Keep verbose frontend diagnostics inside the guest.
+      if(value.startsWith('[DEBUG]') || (value.startsWith('[INFO]') && !value.includes('[libretro')))return;
+    }
     if(/shader|glsl/i.test(String(value))&&/error|fail/i.test(String(value)))shaderErrors++;
     if (closed || !port) return;
     if (Date.now() - logStart > 1000) { logStart = Date.now(); logCount = 0; }
