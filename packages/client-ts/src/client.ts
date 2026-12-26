@@ -1059,10 +1059,11 @@ export class ContentClient {
   }
 
   /** Signs in and keeps the returned token for later calls. */
-  async login(username: string, password: string): Promise<SessionResponse> {
+  async login(username: string, password: string, rememberMe = false): Promise<SessionResponse> {
     const session = await this.post<SessionResponse>('/api/v1/auth/login', {
       username,
       password,
+      ...(rememberMe ? { rememberMe: true } : {}),
     });
     this.setToken(session.token);
     return session;

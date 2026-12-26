@@ -438,3 +438,77 @@ function accepts(port: number): Promise<boolean> {
     socket.once('error', () => resolve(false));
   });
 }
+
+test('remembered HTTPS sign-in survives a restart and remains revocable', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'ecs-remember-'));
+  let server = await openServer({ dataDir: dir, localTrust: false });
+  try {
+    const { issueToken } = await import('@ecs/auth');
+    const bootstrap = issueToken();
+    server.catalog.saveBootstrapHash(bootstrap.hash);
+    const credentials = { username: 'owner', password: 'generated-long-password' };
+    const setup = await server.app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/bootstrap',
+      payload: { ...credentials, token: bootstrap.token },
+    });
+    assert.equal(setup.statusCode, 201);
+    const path = '/api/v1/auth/login';
+    const day = 86400000;
+    const plain = await server.app.inject({
+      method: 'POST',
+      url: path,
+      headers: { 'x-forwarded-proto': 'https' },
+      payload: { ...credentials, rememberMe: true },
+    });
+    assert.equal(plain.statusCode, 200);
+    assert.ok(Date.parse(plain.json().expiresAt) - Date.now() <= day / 2);
+    await server.app.listen({ host: '127.0.0.1', port: 0 });
+    assert.ok(await server.holdSecureAddress({ host: '127.0.0.1', port: 0 }));
+    const cert = await server.app.inject({ method: 'GET', url: '/setup/secure-access.cer' });
+    const ca = new X509Certificate(cert.rawPayload).toString();
+    const login = (rememberMe?: boolean) =>
+      new Promise<{ token: string; expiresAt: string }>((resolve, reject) => {
+        const request = httpsRequest(
+          {
+            host: '127.0.0.1',
+            servername: 'localhost',
+            port: server.secureAddress()!.port,
+            ca,
+            path,
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+          },
+          (response) => {
+            let body = '';
+            response.on('data', (chunk) => {
+              body += chunk;
+            });
+            response.on('end', () => {
+              if (response.statusCode !== 200) return reject(new Error('HTTPS login failed'));
+              resolve(JSON.parse(body));
+            });
+          },
+        );
+        request.on('error', reject);
+        request.end(JSON.stringify({ ...credentials, rememberMe }));
+      });
+    assert.ok(Date.parse((await login()).expiresAt) - Date.now() <= day / 2);
+    const session = await login(true);
+    assert.ok(Date.parse(session.expiresAt) - Date.now() > 29 * day);
+    assert.ok(Date.parse(session.expiresAt) - Date.now() <= 30 * day);
+    await server.close();
+    server = await openServer({ dataDir: dir, localTrust: false });
+    const headers = { authorization: 'Bearer ' + session.token };
+    const access = () => server.app.inject({ method: 'GET', url: '/api/v1/libraries', headers });
+    assert.equal((await access()).statusCode, 200);
+    assert.equal(
+      (await server.app.inject({ method: 'POST', url: '/api/v1/auth/logout', headers })).statusCode,
+      204,
+    );
+    assert.equal((await access()).statusCode, 401);
+  } finally {
+    await server.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

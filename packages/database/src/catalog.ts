@@ -200,9 +200,13 @@ export class CatalogDatabase {
   readonly workflowIdentities: WorkflowIdentityRepository;
   readonly workflowApplications: WorkflowApplicationRepository;
   private readonly db: DatabaseSync;
+  private readonly rememberedTtlMs: number;
 
   constructor(filename: string, limits: Partial<CatalogLimits> = {}) {
     this.limits = { ...DEFAULT_LIMITS, ...limits };
+    // An explicit operator limit also caps opt-in sessions.
+    const month = 30 * 86_400_000;
+    this.rememberedTtlMs = Math.min(limits.sessionTtlMs ?? month, month);
     this.db = new DatabaseSync(filename);
     try {
       this.db.exec('PRAGMA foreign_keys = ON');
@@ -558,8 +562,8 @@ export class CatalogDatabase {
     this.insertAudit(null, 'login-failed', 'user', null, { username });
   }
 
-  createSession(userId: string, sessionHash: string): { expiresAt: string } {
-    const expiresAt = this.insertSession(userId, sessionHash, nowIso());
+  createSession(userId: string, sessionHash: string, remember = false): { expiresAt: string } {
+    const expiresAt = this.insertSession(userId, sessionHash, nowIso(), remember);
     this.insertAudit(userId, 'login', 'session', userId, {});
     return { expiresAt };
   }
@@ -3531,8 +3535,13 @@ export class CatalogDatabase {
     };
   }
 
-  private insertSession(userId: string, sessionHash: string, createdAt: string): string {
-    const expiresAt = futureIso(this.limits.sessionTtlMs);
+  private insertSession(
+    userId: string,
+    sessionHash: string,
+    createdAt: string,
+    remember = false,
+  ): string {
+    const expiresAt = futureIso(remember ? this.rememberedTtlMs : this.limits.sessionTtlMs);
     this.db
       .prepare(
         'INSERT INTO sessions (id, user_id, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?)',

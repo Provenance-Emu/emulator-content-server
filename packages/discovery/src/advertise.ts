@@ -18,6 +18,7 @@ export function advertise(input: {
   serverId: string;
   tls: boolean;
   pairing: boolean;
+  secureAddress?: { name: string; port: number };
 }): Advertisement {
   const txt: DiscoveryTxt = buildDiscoveryTxt(input);
   const bonjour = new Bonjour();

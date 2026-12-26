@@ -678,6 +678,7 @@ export interface LocalSignInRequest {
 export interface LoginRequest {
   username: string;
   password: string;
+  rememberMe?: boolean;
 }
 
 export interface SessionResponse {

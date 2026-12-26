@@ -301,6 +301,12 @@
         <h2>Can't reach your library</h2>
         <p>The server is unreachable. Check that Emulation Server is running and that this device is connected to the same network, or check the server address.</p>
         <button class="primary" type="button" onclick={() => void application.revalidate()}>Try connecting again</button>
+      {:else if $application.settled && $application.hasSession && !$application.signedIn}
+        <p role="status">Reconnecting to your library with your saved sign-in…</p>
+        <div class="row-actions">
+          <button type="button" onclick={() => void application.revalidate()}>Retry now</button>
+          <button type="button" onclick={() => void application.signOut()}>Sign out</button>
+        </div>
       {:else if $application.settled}{#key $application.authEpoch}{@const expectedEpoch =
             $application.authEpoch}<Login
             client={context.client}

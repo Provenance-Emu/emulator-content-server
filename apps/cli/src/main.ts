@@ -292,6 +292,7 @@ async function serveOnTerminal(dataDir: string, daemon: boolean): Promise<void> 
   // Optional native integrations must not prevent the content server from starting.
   void (activation ?? Promise.resolve()).then(() => pluginManagement.doctor()).catch(() => {});
   if (daemon) await writeServicePid(dataDir);
+  const secure = server.secureAddress();
   let announcement: { stop(): void } | undefined;
   if (has('--advertise')) {
     announcement = advertise({
@@ -300,11 +301,11 @@ async function serveOnTerminal(dataDir: string, daemon: boolean): Promise<void> 
       serverId: server.catalog.server().serverId,
       tls: has('--tls-terminated') || process.env.ECS_TLS_TERMINATED === '1',
       pairing: !prepared.bootstrapped || server.catalog.hasBootstrapToken(),
+      ...(secure && secure.name !== 'localhost' ? { secureAddress: secure } : {}),
     });
   }
   console.log(`listening on http://${listen.host}:${listen.port}`);
   if (uiDir) console.log(`interface at http://${listen.host}:${listen.port}/ui/`);
-  const secure = server.secureAddress();
   if (secure) {
     const at = (name: string) => (name.includes(':') ? `[${name}]` : name);
     console.log(`secure interface for browsers at https://${at(secure.name)}:${secure.port}/ui/`);

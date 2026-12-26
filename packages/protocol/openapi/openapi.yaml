@@ -4035,6 +4035,9 @@ components:
       properties:
         username: { type: string }
         password: { type: string }
+        rememberMe:
+          type: boolean
+          description: Request up to 30 days on a trusted device over HTTPS. The returned expiresAt controls the actual lifetime.
     SessionResponse:
       type: object
       required: [token, tokenType, userId, expiresAt]

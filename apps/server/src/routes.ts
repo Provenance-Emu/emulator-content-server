@@ -423,7 +423,10 @@ export function registerRoutes(
 
   app.post('/api/v1/auth/login', async (request, reply) => {
     limit(context, request, 'login');
+    reply.header('cache-control', 'no-store');
     const body = jsonObject(request.body);
+    if (body.rememberMe !== undefined && typeof body.rememberMe !== 'boolean')
+      throw new DomainError('invalid-request', 400, 'rememberMe must be a boolean');
     const username = requiredString(body, 'username');
     const password = requiredString(body, 'password');
     const user = catalog.findUser(username);
@@ -432,7 +435,11 @@ export function registerRoutes(
       throw new DomainError('unauthorized', 401, 'Username or password is incorrect');
     }
     const session = issueToken();
-    const created = catalog.createSession(user.id, session.hash);
+    const created = catalog.createSession(
+      user.id,
+      session.hash,
+      body.rememberMe === true && request.protocol === 'https',
+    );
     return reply.send({
       token: session.token,
       tokenType: 'Bearer',

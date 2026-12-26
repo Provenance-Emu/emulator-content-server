@@ -27,6 +27,7 @@
 
   let token = $state('');
   let useToken = $state(false);
+  let rememberMe = $state(false);
   let username = $state('');
   let password = $state('');
   let working = $state(false);
@@ -45,7 +46,7 @@
       const authentication = new ContentClient(origin);
       const session = !setup && useToken ? await tokenSession(pasted) : setup
         ? await authentication.bootstrap(pasted, username, password)
-        : await authentication.login(username, password);
+        : await authentication.login(username, password, rememberMe && origin.startsWith('https://'));
       if (disposed) return;
       password = '';
       token = '';
@@ -109,6 +110,13 @@
         disabled={working}
       />
     </label>{/if}
+    {#if !setup && !useToken && origin.startsWith('https://')}
+      <label class="remember-sign-in">
+        <input type="checkbox" bind:checked={rememberMe} disabled={working} />
+        Stay signed in for up to 30 days on this device
+      </label>
+      <p class="dim">Use only on a trusted device. Return to this same HTTPS address after updates.</p>
+    {/if}
     <button type="submit" class="primary" disabled={working}>
       {working ? (setup ? 'Creating your account…' : 'Signing in…') : setup ? simple ? 'Create account' : 'Create owner' : useToken ? 'Connect with token' : 'Sign in'}
     </button>
@@ -122,3 +130,15 @@
     <p class="problem" role="alert">{failure}</p>
   {/if}
 </section>
+
+<style>
+  .remember-sign-in {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .remember-sign-in input[type="checkbox"] {
+    width: auto;
+    flex: none;
+  }
+</style>

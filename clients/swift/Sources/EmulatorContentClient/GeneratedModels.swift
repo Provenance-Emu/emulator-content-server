@@ -1355,10 +1355,12 @@ public struct LocalSignInRequest: Codable, Equatable, Sendable {
 public struct LoginRequest: Codable, Equatable, Sendable {
     public var username: String
     public var password: String
+    public var rememberMe: Bool?
 
-    public init(username: String, password: String) {
+    public init(username: String, password: String, rememberMe: Bool? = nil) {
         self.username = username
         self.password = password
+        self.rememberMe = rememberMe
     }
 }
 
