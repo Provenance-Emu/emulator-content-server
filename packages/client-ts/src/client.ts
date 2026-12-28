@@ -89,6 +89,9 @@ import type {
   Manifest,
   MatchingOptions,
   MatchingPluginList,
+  NetworkShare,
+  NetworkShareDraft,
+  NetworkShareList,
   PlayerConfiguration,
   PlayerCoreDescriptor,
   PlayerCoreResource,
@@ -1259,6 +1262,28 @@ export class ContentClient {
 
   removeRoot(rootId: string): Promise<void> {
     return this.remove(`/api/v1/roots/${rootId}`);
+  }
+
+  /** Owner only. Check `capabilities().features.networkShares` first. A password is never returned. */
+  networkShares(): Promise<NetworkShareList> {
+    return this.getJson('/api/v1/network-shares');
+  }
+
+  /** Connects a share on the server and adds its folder to a library. Can take half a minute. */
+  addNetworkShare(draft: NetworkShareDraft): Promise<NetworkShare> {
+    return this.post<NetworkShare>('/api/v1/network-shares', draft);
+  }
+
+  connectNetworkShare(shareId: string): Promise<NetworkShare> {
+    return this.post<NetworkShare>(
+      `/api/v1/network-shares/${encodeURIComponent(shareId)}/connect`,
+      {},
+    );
+  }
+
+  /** Forgets the saved sign-in. The folder stays in the library. */
+  forgetNetworkShare(shareId: string): Promise<void> {
+    return this.remove(`/api/v1/network-shares/${encodeURIComponent(shareId)}`);
   }
 
   /** Reads a registered folder in place and records each file without copying it. */

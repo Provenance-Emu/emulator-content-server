@@ -573,6 +573,16 @@ export const MIGRATIONS: readonly Migration[] = [
     sql: `CREATE INDEX source_files_root_live ON source_files(root_id, availability)
       WHERE missing_at IS NULL;`,
   },
+  {
+    // A row stores its columns in order, and the digest sits after the saved file. Reading
+    // it from the row walks the whole cover, so listing a folder read every cover in it on
+    // the server's only thread. This index answers "is a file saved, and which one" alone.
+    // A digest is present exactly when a file is saved.
+    version: 32,
+    sql: `CREATE INDEX source_match_selections_digest
+      ON source_match_selections(source_id, kind, artwork_role, content_sha256)
+      WHERE content_sha256 IS NOT NULL;`,
+  },
 ];
 
 export const SCHEMA_VERSION = Math.max(...MIGRATIONS.map((entry) => entry.version));

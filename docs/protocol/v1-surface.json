@@ -10,6 +10,7 @@
     "DELETE /api/v1/items/:itemId",
     "DELETE /api/v1/items/:itemId/access/:userId",
     "DELETE /api/v1/libraries/:libraryId/members/:userId",
+    "DELETE /api/v1/network-shares/:shareId",
     "DELETE /api/v1/player/isolated-sessions/:id",
     "DELETE /api/v1/player/management/:id",
     "DELETE /api/v1/roots/:rootId",
@@ -57,6 +58,7 @@
     "GET /api/v1/library-jobs/:jobId/items",
     "GET /api/v1/library-jobs/overview",
     "GET /api/v1/matching/plugins",
+    "GET /api/v1/network-shares",
     "GET /api/v1/player/core",
     "GET /api/v1/player/management",
     "GET /api/v1/player/profiles",
@@ -155,6 +157,8 @@
     "POST /api/v1/library-jobs/:jobId/cancel",
     "POST /api/v1/library-jobs/:jobId/items/:sourceId/reviewed",
     "POST /api/v1/library-jobs/:jobId/resume",
+    "POST /api/v1/network-shares",
+    "POST /api/v1/network-shares/:shareId/connect",
     "POST /api/v1/player/isolated-sessions",
     "POST /api/v1/player/management/:id/update",
     "POST /api/v1/player/management/install",
@@ -408,6 +412,7 @@
         "localOwnerSignIn",
         "multiRange",
         "natTraversal",
+        "networkShares",
         "playHistory",
         "rangeRequests",
         "resumableUploads",
@@ -837,6 +842,50 @@
       "required": [
         "label",
         "path"
+      ]
+    },
+    "NetworkShare": {
+      "properties": [
+        "address",
+        "createdAt",
+        "id",
+        "path",
+        "problem",
+        "rootId",
+        "state",
+        "username"
+      ],
+      "required": [
+        "address",
+        "createdAt",
+        "id",
+        "path",
+        "rootId",
+        "state",
+        "username"
+      ]
+    },
+    "NetworkShareList": {
+      "properties": [
+        "items",
+        "nextCursor"
+      ],
+      "required": [
+        "items",
+        "nextCursor"
+      ]
+    },
+    "NetworkShareDraft": {
+      "properties": [
+        "address",
+        "label",
+        "libraryId",
+        "password",
+        "username",
+        "watch"
+      ],
+      "required": [
+        "address"
       ]
     },
     "ContentRootScan": {

@@ -31,6 +31,8 @@ export interface Capabilities {
     librarySnapshot?: boolean;
     /** The server wrote a local owner key this run, so `localSignIn` works from this computer. */
     localOwnerSignIn?: boolean;
+    /** The server can connect a network share itself. */
+    networkShares?: boolean;
   };
   limits: {
     maxUploadBytes: number;
@@ -50,6 +52,8 @@ export function buildCapabilities(input: {
   lanOpen?: boolean;
   /** True when this run wrote a local owner key. */
   localOwnerSignIn?: boolean;
+  /** True when this server can connect a network share itself. */
+  networkShares?: boolean;
   webdavEnabled?: boolean;
   webPlayback?: boolean;
   /** True when the server was given an iCloud API token. */
@@ -89,6 +93,7 @@ export function buildCapabilities(input: {
       sourceDetailsWrite: true,
       librarySnapshot: true,
       localOwnerSignIn: input.localOwnerSignIn === true,
+      ...(input.networkShares === true ? { networkShares: true } : {}),
     },
     limits: {
       maxUploadBytes: input.maxUploadBytes,

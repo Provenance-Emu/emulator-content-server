@@ -1,0 +1,15 @@
+{
+  "id": "example.import.webdav",
+  "name": "WebDAV folder",
+  "kind": "connector",
+  "version": "1.0.0",
+  "engine": "ecs.plugin/1",
+  "entry": "driver.mjs",
+  "connector": {
+    "scheme": "custom",
+    "kinds": [
+      { "suffix": ".sav", "kind": "battery_save" },
+      { "suffix": ".srm", "kind": "battery_save" }
+    ]
+  }
+}

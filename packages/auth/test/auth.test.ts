@@ -135,6 +135,12 @@ test('rate limits and log redaction', () => {
   assert.match(redactSecrets('Authorization Bearer abc.def token'), /Bearer \[redacted\]/);
 });
 
+test('a connection that closed before it was admitted has no address and is not trusted', () => {
+  // A browser that gave up waiting leaves the socket with no remote address.
+  assert.equal(trustedLevel('lan', [], undefined as unknown as string), null);
+  assert.equal(isLoopbackAddress(undefined as unknown as string), false);
+});
+
 test('local trust covers private ranges and refuses the whole internet', () => {
   assert.equal(trustedLevel('lan', [], '127.0.0.1'), 'owner');
   assert.equal(trustedLevel('lan', [], '::1'), 'owner');

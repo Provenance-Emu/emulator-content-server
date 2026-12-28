@@ -95,6 +95,7 @@ import {
   rootScanInProgress,
 } from './library-jobs.js';
 import { accessView, peerAddress } from './local-access.js';
+import type { NetworkShareView } from './network-shares.js';
 import { reserveContentRoots } from './root-mutations.js';
 import { SECURE_CERTIFICATE_PATH, SECURE_PROFILE_PATH } from './secure-access.js';
 import { registerSourceGroups } from './source-groups.js';
@@ -357,6 +358,7 @@ export function registerRoutes(
       lanOpen: context.localTrust && policy.mode !== 'token',
       localOwnerSignIn: context.localTrust && !!context.localOwnerKey,
       webdavEnabled: context.webdavEnabled,
+      networkShares: context.networkShares.supported,
       icloudSaves: context.icloud !== undefined,
       webPlayback: Boolean(context.player || context.playerProfiles.size),
       trashRetentionDays: TRASH_RETENTION_DAYS,
@@ -1163,6 +1165,43 @@ export function registerRoutes(
     return { items: catalog.listContentRoots(), nextCursor: null };
   });
 
+  async function saveFolder(input: {
+    path: string;
+    label: string;
+    libraryId: string | null;
+    watch: boolean;
+    organize: boolean;
+    actorId: string;
+  }) {
+    if (input.libraryId !== null && !catalog.getLibrary(input.libraryId)) {
+      throw new DomainError('not-found', 404, 'Library not found');
+    }
+    const root = await registerFolder(async () => {
+      const path = await resolveContentRoot(
+        context.dataDir,
+        input.path,
+        catalog.listContentRoots().map((root) => root.path),
+      );
+      for (const location of catalog.listStorageLocations()) {
+        if (pathsOverlap(path, location.path)) {
+          throw new DomainError('conflict', 409, 'That folder overlaps a storage location');
+        }
+      }
+      if (input.organize) await organizationFolderIdentity(path);
+      return catalog.createContentRoot({
+        path,
+        label: input.label,
+        libraryId: input.libraryId,
+        actorId: input.actorId,
+        watch: input.watch,
+        organize: input.organize,
+      });
+    });
+    if (input.watch) onWatchedFolderAdded(root.id);
+    indexNewRoot(catalog, root.id, input.actorId);
+    return root;
+  }
+
   app.post('/api/v1/roots', async (request, reply) => {
     const actor = requireOwner(request, 'Only the server owner can save a content root');
     const body = jsonObject(request.body);
@@ -1175,31 +1214,85 @@ export function registerRoutes(
     if (libraryId !== null && !catalog.getLibrary(libraryId)) {
       throw new DomainError('not-found', 404, 'Library not found');
     }
-    const root = await registerFolder(async () => {
-      const path = await resolveContentRoot(
-        context.dataDir,
-        requiredString(body, 'path'),
-        catalog.listContentRoots().map((root) => root.path),
-      );
-      for (const location of catalog.listStorageLocations()) {
-        if (pathsOverlap(path, location.path)) {
-          throw new DomainError('conflict', 409, 'That folder overlaps a storage location');
-        }
-      }
-      if (organize === true) await organizationFolderIdentity(path);
-      return catalog.createContentRoot({
-        path,
-        label,
-        libraryId,
-        actorId: actor.userId,
-        watch: watch === true,
-        organize: organize === true,
-      });
+    const root = await saveFolder({
+      path: requiredString(body, 'path'),
+      label,
+      libraryId,
+      watch: watch === true,
+      organize: organize === true,
+      actorId: actor.userId,
     });
-    if (watch === true) onWatchedFolderAdded(root.id);
-    indexNewRoot(catalog, root.id, actor.userId);
     reply.code(201);
     return root;
+  });
+
+  // A saved share is shown against the folder it was added as. Once that folder is
+  // removed the share is listed without one, so the owner can forget the sign-in too.
+  const shareView = (share: NetworkShareView): NetworkShareView => ({
+    ...share,
+    rootId: share.rootId && catalog.getContentRoot(share.rootId) ? share.rootId : null,
+  });
+
+  app.get('/api/v1/network-shares', async (request) => {
+    requireOwner(request, 'Only the server owner can read network shares');
+    return { items: (await context.networkShares.list()).map(shareView), nextCursor: null };
+  });
+
+  app.post('/api/v1/network-shares', async (request, reply) => {
+    const actor = requireOwner(request, 'Only the server owner can connect a network share');
+    const body = jsonObject(request.body);
+    if (body.watch !== undefined && typeof body.watch !== 'boolean')
+      throw new DomainError('invalid-body', 400, 'Watch must be a boolean');
+    const libraryId = optionalString(body, 'libraryId') ?? null;
+    if (libraryId !== null && !catalog.getLibrary(libraryId)) {
+      throw new DomainError('not-found', 404, 'Library not found');
+    }
+    const username = optionalString(body, 'username')?.trim() || null;
+    const password = typeof body.password === 'string' && body.password ? body.password : null;
+    if (body.password !== undefined && typeof body.password !== 'string')
+      throw new DomainError('invalid-body', 400, 'Password must be text');
+    if (password !== null && username === null)
+      throw new DomainError('invalid-body', 400, 'Enter the name that goes with that password');
+    const connected = await context.networkShares.connectNew(
+      requiredString(body, 'address'),
+      username,
+      password,
+    );
+    // The folder may already be in the library: added by hand before the server could
+    // connect shares, or left behind when its sign-in was forgotten or changed. Then only
+    // the sign-in is saved, and the folder stays exactly as it is.
+    const root =
+      catalog.listContentRoots().find((saved) => saved.path === connected.path) ??
+      (await saveFolder({
+        path: connected.path,
+        label: optionalString(body, 'label')?.trim() || connected.address.share,
+        libraryId,
+        watch: body.watch === true,
+        organize: false,
+        actorId: actor.userId,
+      }));
+    const share = await context.networkShares.remember({
+      address: connected.address,
+      username,
+      password,
+      path: root.path,
+      rootId: root.id,
+    });
+    reply.code(201);
+    return shareView(share);
+  });
+
+  app.post('/api/v1/network-shares/:shareId/connect', async (request) => {
+    requireOwner(request, 'Only the server owner can connect a network share');
+    const { shareId } = request.params as { shareId: string };
+    return shareView(await context.networkShares.connect(shareId));
+  });
+
+  app.delete('/api/v1/network-shares/:shareId', async (request, reply) => {
+    requireOwner(request, 'Only the server owner can forget a network share');
+    const { shareId } = request.params as { shareId: string };
+    await context.networkShares.forget(shareId);
+    reply.code(204);
   });
 
   app.delete('/api/v1/roots/:rootId', async (request, reply) => {

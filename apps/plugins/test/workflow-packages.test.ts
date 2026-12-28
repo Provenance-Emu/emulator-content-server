@@ -195,3 +195,35 @@ test('development directories are snapshotted and cannot bundle symlinks', async
     await rm(state, { recursive: true, force: true });
   }
 });
+
+test('workflow commands refuse a relative state folder and options they do not know', async () => {
+  const lines: string[] = [];
+  const io = { log: (line: string) => lines.push(line), error: (line: string) => lines.push(line) };
+  const state = await mkdtemp(join(tmpdir(), 'ecs-workflow-cli-'));
+  try {
+    // `--state default` once made a folder named "default" wherever the command ran and
+    // reported the plugin active there, away from the host the server uses.
+    assert.equal(
+      await run(
+        ['node', 'ecs-plugins', 'workflows', 'install-defaults', '--state', 'default'],
+        {},
+        io,
+      ),
+      1,
+    );
+    assert.match(lines.join('\n'), /absolute path/);
+    assert.equal(
+      await run(
+        ['node', 'ecs-plugins', 'workflows', 'install-defaults', '--state', state, '--apply'],
+        {},
+        io,
+      ),
+      1,
+    );
+    assert.match(lines.join('\n'), /Unknown option --apply/);
+    assert.doesNotMatch(lines.join('\n'), /active/);
+    await assert.rejects(access(join(process.cwd(), 'default')));
+  } finally {
+    await rm(state, { recursive: true, force: true });
+  }
+});

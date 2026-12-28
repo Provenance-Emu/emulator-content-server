@@ -120,6 +120,7 @@ export interface FeatureFlags {
   sourceDetailsWrite?: boolean;
   librarySnapshot?: boolean;
   localOwnerSignIn?: boolean;
+  networkShares?: boolean;
 }
 
 export interface PlayerCoreResource {
@@ -332,6 +333,31 @@ export interface ContentRootDraft {
   libraryId?: string | null;
   watch?: boolean;
   organize?: boolean;
+}
+
+export interface NetworkShare {
+  id: string;
+  address: string;
+  username: string | null;
+  path: string;
+  rootId: string | null;
+  state: string;
+  problem?: string;
+  createdAt: string;
+}
+
+export interface NetworkShareList {
+  items: NetworkShare[];
+  nextCursor: string | null;
+}
+
+export interface NetworkShareDraft {
+  address: string;
+  username?: string;
+  password?: string;
+  label?: string;
+  libraryId?: string | null;
+  watch?: boolean;
 }
 
 export interface ContentRootScan {

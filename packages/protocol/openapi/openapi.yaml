@@ -1664,6 +1664,66 @@ paths:
       responses:
         '204':
           description: Location forgotten.
+  /api/v1/network-shares:
+    get:
+      operationId: listNetworkShares
+      tags: [Folders and sources]
+      description: >-
+        Shares on another computer or NAS that the server connects by itself, now and every
+        time it starts. Offered when `features.networkShares` is true. Owner only. A saved
+        password is never returned.
+      responses:
+        '200':
+          description: Saved network shares and whether each is connected.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NetworkShareList'
+    post:
+      operationId: createNetworkShare
+      tags: [Folders and sources]
+      description: >-
+        Connects a share, keeps its sign-in in an owner-only file in the data folder, and adds
+        the connected folder to a library the way `createContentRoot` does. Nothing is saved
+        when the share cannot be connected.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            example: {"address": "smb://nas.local/games", "username": "player", "password": "example", "label": "Games on the NAS", "libraryId": "library-demo", "watch": true}
+            schema:
+              $ref: '#/components/schemas/NetworkShareDraft'
+      responses:
+        '201':
+          description: Share connected and its folder added.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NetworkShare'
+  /api/v1/network-shares/{shareId}:
+    parameters:
+      - { name: shareId, in: path, required: true, schema: { type: string } }
+    delete:
+      operationId: deleteNetworkShare
+      tags: [Folders and sources]
+      description: Forgets the saved sign-in. The folder and its games stay in the library.
+      responses:
+        '204':
+          description: Share forgotten.
+  /api/v1/network-shares/{shareId}/connect:
+    parameters:
+      - { name: shareId, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: connectNetworkShare
+      tags: [Folders and sources]
+      description: Tries to connect a saved share now instead of waiting for the next automatic attempt.
+      responses:
+        '200':
+          description: The share after the attempt.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NetworkShare'
   /api/v1/roots:
     get:
       operationId: listContentRoots
@@ -3311,6 +3371,7 @@ components:
         sourceDetailsWrite: { type: boolean, description: Supports saving a game's title and details and cover from a device with saveSourceDetails and saveSourceCover. }
         librarySnapshot: { type: boolean, description: "Supports browseLibrarySnapshot, the whole library in one compressed answer with an ETag." }
         localOwnerSignIn: { type: boolean, description: "The server wrote a local owner key this run, so localSignIn works from this computer." }
+        networkShares: { type: boolean, description: "This server can connect a network share itself: `createNetworkShare`." }
     PlayerCoreResource:
       type: object
       required: [url, sha256, sizeBytes]
@@ -3591,6 +3652,36 @@ components:
         libraryId: { type: [string, 'null'] }
         watch: { type: boolean, description: Explicitly enable automatic watching for the new folder. }
         organize: { type: boolean, description: 'Explicitly enable in-place organization of ROMs, archives and complete disc groups on future match saves.' }
+    NetworkShare:
+      type: object
+      required: [id, address, username, path, rootId, state, createdAt]
+      properties:
+        id: { type: string }
+        address: { type: string, description: 'The share, without a name or password: `smb://nas.local/games`.' }
+        username: { type: [string, 'null'], description: Null for a share that needs no sign-in. }
+        path: { type: string, description: Where the share appears on the server once connected. }
+        rootId: { type: [string, 'null'], description: The folder this share was added as. Null once that folder is removed. }
+        state: { type: string, enum: [connected, offline] }
+        problem: { type: string, description: 'Why the last attempt failed, in words for the owner.' }
+        createdAt: { type: string }
+    NetworkShareList:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/NetworkShare' }
+        nextCursor: { type: [string, 'null'] }
+    NetworkShareDraft:
+      type: object
+      required: [address]
+      properties:
+        address: { type: string, description: '`smb://host/share`, optionally with a folder inside it. `//host/share` and `\\host\share` are accepted. A name or password inside the address is refused.' }
+        username: { type: string }
+        password: { type: string, description: Sent in the body only. Never returned or logged. }
+        label: { type: string, description: Defaults to the share name. }
+        libraryId: { type: [string, 'null'] }
+        watch: { type: boolean, description: Keep the folder checked for new games. }
     ContentRootScan:
       type: object
       required: [rootId, medium, online, count]

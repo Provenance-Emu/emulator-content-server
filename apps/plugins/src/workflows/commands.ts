@@ -1,3 +1,4 @@
+import { isAbsolute } from 'node:path';
 import { exportWorkflowHostState, restoreWorkflowHostState } from './backup.js';
 import { installBundledCleanup } from './bundled.js';
 import {
@@ -33,7 +34,27 @@ export async function runWorkflowCommand(
     if (!value) throw new Error(`Workflow command requires ${name}`);
     return value;
   }
+  const known = [
+    '--state',
+    '--to',
+    '--from',
+    '--server',
+    '--credential-file',
+    '--directory',
+    '--bundle',
+    '--id',
+    '--digest',
+  ];
+  const unknown = argv
+    .slice(4)
+    .find((argument) => argument.startsWith('--') && !known.includes(argument));
+  if (unknown) throw new Error(`Unknown option ${unknown}`);
   const state = required('--state');
+  // A relative name would quietly create a second host next to wherever the command ran.
+  if (!isAbsolute(state))
+    throw new Error(
+      'Workflow --state must be an absolute path to a private folder. The bundled plugins are installed from Settings, Plugins.',
+    );
   switch (argv[3]) {
     case 'backup':
       await exportWorkflowHostState(state, required('--to'));

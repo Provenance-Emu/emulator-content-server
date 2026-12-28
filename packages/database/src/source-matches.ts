@@ -20,13 +20,17 @@ const ARTWORK_ROLES: readonly SourceArtworkRole[] = [
   'other',
 ];
 
+/** Whether a file is saved, and its digest, read from the index alone. Reaching either
+ * through the row walks the saved bytes. Always pair with `content_sha256 IS NOT NULL`. */
+export const savedFileDigests = (alias = '') =>
+  `source_match_selections ${alias} INDEXED BY source_match_selections_digest`;
 export const sourceTitleSql = `COALESCE((SELECT json_extract(sm.selection_json,'$.title') FROM source_match_selections sm WHERE sm.source_id=s.id AND sm.kind='metadata'),s.display_name)`;
 export const sourceSystemSql = `COALESCE((SELECT NULLIF(json_extract(sm.selection_json,'$.metadata.systemId'),'') FROM source_match_selections sm WHERE sm.source_id=s.id AND sm.kind IN ('rom','metadata') AND NULLIF(json_extract(sm.selection_json,'$.metadata.systemId'),'') IS NOT NULL ORDER BY CASE sm.kind WHEN 'rom' THEN 0 ELSE 1 END LIMIT 1),s.system_id)`;
 export const sourceMatchColumns = `
   (SELECT json_extract(sm.selection_json,'$.title') FROM source_match_selections sm WHERE sm.source_id=s.id AND sm.kind='metadata') AS matched_title,
   (SELECT json_extract(sm.selection_json,'$.metadata') FROM source_match_selections sm WHERE sm.source_id=s.id AND sm.kind='metadata') AS matched_metadata,
   ${sourceSystemSql} AS matched_system_id,
-  (SELECT COALESCE(sm.content_sha256,'') FROM source_match_selections sm WHERE sm.source_id=s.id AND sm.kind='artwork' AND sm.artwork_role='front' AND sm.content IS NOT NULL) AS saved_artwork`;
+  (SELECT sm.content_sha256 FROM ${savedFileDigests('sm')} WHERE sm.source_id=s.id AND sm.kind='artwork' AND sm.artwork_role='front' AND sm.content_sha256 IS NOT NULL) AS saved_artwork`;
 
 export function sourceMatches(db: DatabaseSync, sourceId: string): SourceMatchState {
   const row = db
@@ -145,7 +149,7 @@ export function sourceMatchContentDigest(
   const role = kind === 'artwork' ? artworkRole : '';
   const row = db
     .prepare(
-      'SELECT content_sha256 FROM source_match_selections WHERE source_id=? AND kind=? AND artwork_role=? AND content IS NOT NULL',
+      `SELECT content_sha256 FROM ${savedFileDigests()} WHERE source_id=? AND kind=? AND artwork_role=? AND content_sha256 IS NOT NULL`,
     )
     .get(sourceId, kind, role) as { content_sha256: string | null } | undefined;
   return row?.content_sha256 ?? null;

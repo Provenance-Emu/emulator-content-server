@@ -222,8 +222,9 @@ public struct FeatureFlags: Codable, Equatable, Sendable {
     public var sourceDetailsWrite: Bool?
     public var librarySnapshot: Bool?
     public var localOwnerSignIn: Bool?
+    public var networkShares: Bool?
 
-    public init(rangeRequests: Bool, multiRange: Bool, resumableUploads: Bool, changeFeed: Bool, changeStream: Bool? = nil, indexedBrowse: Bool? = nil, guestGrants: Bool, virtualFormats: [String], webdav: Bool, natTraversal: Bool, webPlayback: Bool? = nil, playHistory: Bool? = nil, icloudSaves: Bool? = nil, romDownloadSummaries: Bool? = nil, gameCompanions: Bool? = nil, gameCopySelection: Bool? = nil, sourceDetailsWrite: Bool? = nil, librarySnapshot: Bool? = nil, localOwnerSignIn: Bool? = nil) {
+    public init(rangeRequests: Bool, multiRange: Bool, resumableUploads: Bool, changeFeed: Bool, changeStream: Bool? = nil, indexedBrowse: Bool? = nil, guestGrants: Bool, virtualFormats: [String], webdav: Bool, natTraversal: Bool, webPlayback: Bool? = nil, playHistory: Bool? = nil, icloudSaves: Bool? = nil, romDownloadSummaries: Bool? = nil, gameCompanions: Bool? = nil, gameCopySelection: Bool? = nil, sourceDetailsWrite: Bool? = nil, librarySnapshot: Bool? = nil, localOwnerSignIn: Bool? = nil, networkShares: Bool? = nil) {
         self.rangeRequests = rangeRequests
         self.multiRange = multiRange
         self.resumableUploads = resumableUploads
@@ -243,6 +244,7 @@ public struct FeatureFlags: Codable, Equatable, Sendable {
         self.sourceDetailsWrite = sourceDetailsWrite
         self.librarySnapshot = librarySnapshot
         self.localOwnerSignIn = localOwnerSignIn
+        self.networkShares = networkShares
     }
 }
 
@@ -667,6 +669,56 @@ public struct ContentRootDraft: Codable, Equatable, Sendable {
         self.libraryId = libraryId
         self.watch = watch
         self.organize = organize
+    }
+}
+
+public struct NetworkShare: Codable, Equatable, Sendable {
+    public var id: String
+    public var address: String
+    public var username: String?
+    public var path: String
+    public var rootId: String?
+    public var state: String
+    public var problem: String?
+    public var createdAt: String
+
+    public init(id: String, address: String, username: String? = nil, path: String, rootId: String? = nil, state: String, problem: String? = nil, createdAt: String) {
+        self.id = id
+        self.address = address
+        self.username = username
+        self.path = path
+        self.rootId = rootId
+        self.state = state
+        self.problem = problem
+        self.createdAt = createdAt
+    }
+}
+
+public struct NetworkShareList: Codable, Equatable, Sendable {
+    public var items: [NetworkShare]
+    public var nextCursor: String?
+
+    public init(items: [NetworkShare], nextCursor: String? = nil) {
+        self.items = items
+        self.nextCursor = nextCursor
+    }
+}
+
+public struct NetworkShareDraft: Codable, Equatable, Sendable {
+    public var address: String
+    public var username: String?
+    public var password: String?
+    public var label: String?
+    public var libraryId: String?
+    public var watch: Bool?
+
+    public init(address: String, username: String? = nil, password: String? = nil, label: String? = nil, libraryId: String? = nil, watch: Bool? = nil) {
+        self.address = address
+        self.username = username
+        self.password = password
+        self.label = label
+        self.libraryId = libraryId
+        self.watch = watch
     }
 }
 

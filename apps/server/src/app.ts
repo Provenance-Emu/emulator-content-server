@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { hashToken, RateLimiter } from '@ecs/auth';
 import { CatalogDatabase, type CatalogLimits } from '@ecs/database';
 import { DomainError } from '@ecs/domain';
@@ -27,6 +28,7 @@ import { FolderWatcher } from './folder-watcher.js';
 import { sendProblem } from './http.js';
 import { admitLocal, peerAddress, trayOrigin } from './local-access.js';
 import { writeLocalOwnerKey } from './local-owner-key.js';
+import { NetworkShares } from './network-shares.js';
 import { loadPlayerAssets, registerPlayerAssets } from './player-assets.js';
 import { loadPlayerCatalogSnapshot } from './player-catalog-file.js';
 import { registerPlayerIsolation } from './player-isolation.js';
@@ -56,6 +58,8 @@ export interface OpenServerOptions {
   /** Process-runner injection for portable decoder tests. */
   chdProviderOptions?: ChdProviderOptions;
   displayName?: string;
+  /** Injection for tests: how a network share is connected, and whether this server can. */
+  networkShares?: { mounter: import('./network-shares.js').ShareMounter; supported: boolean };
   webdavEnabled?: boolean;
   uiDir?: string | null;
   /** Trusted static browser core directory; absent means no playback or filesystem probe. */
@@ -158,6 +162,9 @@ export async function openServer(options: OpenServerOptions): Promise<{
     defaultPlayerProfileId: profiles.defaultProfileId,
     dataDir,
     webdavEnabled: options.webdavEnabled === true,
+    networkShares: options.networkShares
+      ? new NetworkShares(dataDir, options.networkShares.mounter, options.networkShares.supported)
+      : new NetworkShares(dataDir),
     displayName: options.displayName ?? 'Emulation Server',
     virtual,
     limiter: new RateLimiter(options.loginLimit ?? 10, 60_000),
@@ -432,7 +439,11 @@ export async function buildApp(
   workflowCollection.unref();
   const startBackgroundWork = () => {
     collectWorkflowArtifacts();
-    folderWatcher.reconcile();
+    // Saved shares are reconnected first so their folders are not read as unplugged.
+    // A NAS that is slow to answer must not hold up every other folder.
+    void Promise.race([context.networkShares.start(), sleep(20_000, undefined, { ref: false })])
+      .catch(() => undefined)
+      .then(() => folderWatcher.reconcile());
     void retention.run().catch(() => app.log.warn('Trash retention deferred'));
   };
   app.addHook('onReady', async () => {
@@ -451,6 +462,7 @@ export async function buildApp(
     await retention.stop();
     await stopLibraryJobs(context.catalog);
     await folderWatcher.close();
+    await context.networkShares.close();
   });
   registerFolderWatchRoutes(app, context, folderWatcher);
   registerWebDav(app, context);

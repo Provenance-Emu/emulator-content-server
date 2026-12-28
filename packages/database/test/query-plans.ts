@@ -40,3 +40,58 @@ export function sourceRowReads<T>(
   }
   return { result, reads };
 }
+
+/**
+ * Runs `action` and returns every statement it prepared that reads a saved file's bytes,
+ * or the digest stored after them, from the `source_match_selections` rows themselves.
+ * SQLite stores a row's columns in order, so reaching either one walks the whole saved
+ * cover: megabytes per game, on the server's only thread. Listing and counting must take
+ * the digest from `source_match_selections_digest` instead.
+ */
+export function savedFileReads<T>(
+  db: DatabaseSync,
+  action: () => T,
+): { result: T; reads: string[] } {
+  const statements: string[] = [];
+  const prepare = db.prepare;
+  db.prepare = function (this: DatabaseSync, sql: string) {
+    statements.push(sql);
+    return prepare.call(this, sql);
+  } as typeof db.prepare;
+  let result: T;
+  try {
+    result = action();
+  } finally {
+    db.prepare = prepare;
+  }
+  const table = db
+    .prepare(
+      `SELECT rootpage FROM sqlite_master WHERE type='table' AND name='source_match_selections'`,
+    )
+    .get() as { rootpage: number };
+  const columns = db.prepare(`PRAGMA table_info(source_match_selections)`).all() as {
+    cid: number;
+    name: string;
+  }[];
+  const first = columns.find((column) => column.name === 'content')?.cid;
+  if (first === undefined) throw new Error('source_match_selections has no content column');
+  const reads: string[] = [];
+  for (const sql of new Set(statements)) {
+    if (!/\bsource_match_selections\b/.test(sql) || !/^\s*(SELECT|WITH)\b/i.test(sql)) continue;
+    const program = db.prepare(`EXPLAIN ${sql}`).all() as {
+      opcode: string;
+      p1: number;
+      p2: number;
+    }[];
+    const cursors = new Set(
+      program
+        .filter((step) => step.opcode === 'OpenRead' && step.p2 === table.rootpage)
+        .map((step) => step.p1),
+    );
+    if (
+      program.some((step) => step.opcode === 'Column' && cursors.has(step.p1) && step.p2 >= first)
+    )
+      reads.push(sql.replace(/\s+/g, ' ').slice(0, 160));
+  }
+  return { result, reads };
+}

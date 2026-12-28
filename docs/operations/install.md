@@ -73,6 +73,14 @@ ecs roots remove --data ./content-data --id <rootId>
 
 On a Mac signed in to iCloud, the folder chooser lists **iCloud Drive** and **Provenance in iCloud**, **iCube in iCloud** and **iFly in iCloud** when those apps have put files there. They are ordinary folders under `~/Library/Mobile Documents`, which is hidden and hard to reach by browsing. A game that iCloud has not downloaded to that Mac is listed but is only a placeholder: the server will not read it, so it cannot be played, checked or matched to saves until macOS has the file. In Finder, choose **Download Now** or **Keep Downloaded** on the folder, or turn off **Optimise Mac Storage**.
 
+### Games on a NAS or another computer
+
+On a Mac, the server can connect a shared folder itself. During setup, or under **Settings → Libraries**, open **My games are on a NAS or another computer**, enter the share as `smb://nas.local/games` with the name and password it needs, and choose **Connect and add**. The share is connected, added as a games folder, and reconnected each time the server starts and whenever it drops, so nothing has to be opened in Finder after a restart.
+
+The sign-in is kept in `network-shares.json` in the data folder, readable only by the account that runs the server. It is never returned by the API, logged or written to the catalog, and a name or password typed into the address itself is refused. **Forget sign-in** removes it and leaves the folder and its games in the library. A share that cannot be reached is shown as not connected with the reason, and nothing is saved when the first connection fails.
+
+The server asks macOS to connect the share for the signed-in user, so the Mac must be logged in. On Windows and Linux, and in a container, connect the share with the operating system and add its folder; `features.networkShares` in `GET /api/v1/capabilities` is absent there and the interface does not offer the form. The operations are owner-only at `/api/v1/network-shares`.
+
 A root must be an absolute path to an existing directory, must sit outside the data directory, and may not overlap a root already saved. The real path is recorded, so the listed path can differ from what you typed when the folder is reached through a symlink. Local changes appear in the audit log as the `cli` actor; the same operations over HTTP are owner-only at `/api/v1/roots`.
 
 ## Upgrades

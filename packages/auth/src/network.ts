@@ -123,6 +123,8 @@ function formatCidr(cidr: Cidr): string {
 }
 
 function parseAddress(input: string): Address | null {
+  // A socket that already closed reports no address at all.
+  if (typeof input !== 'string') return null;
   let text = input.trim().toLowerCase();
   if (text.startsWith('[') && text.endsWith(']')) text = text.slice(1, -1);
   const zone = text.indexOf('%');

@@ -441,7 +441,7 @@ test('version 31 indexes live files of a catalog that already has them, and open
     // version-30 catalog that has files in it.
     const earlier = new DatabaseSync(filename);
     earlier.exec(
-      'DROP INDEX source_files_root_live; DELETE FROM schema_migrations WHERE version = 31',
+      'DROP INDEX source_files_root_live; DROP INDEX source_match_selections_digest; DELETE FROM schema_migrations WHERE version >= 31',
     );
     earlier.close();
 

@@ -1,0 +1,16 @@
+{
+  "id": "example.import.emuskins",
+  "name": "EmuSkins controller skins",
+  "kind": "connector",
+  "version": "1.0.0",
+  "engine": "ecs.plugin/1",
+  "entry": "driver.mjs",
+  "connector": {
+    "scheme": "custom",
+    "kinds": [
+      { "suffix": ".deltaskin", "kind": "system_file" },
+      { "suffix": ".manicskin", "kind": "system_file" },
+      { "suffix": ".txt", "kind": "system_file" }
+    ]
+  }
+}

@@ -8,6 +8,7 @@
   import FolderSummaryRows from './components/FolderSummaryRows.svelte';
   import Modal from './components/Modal.svelte';
   import FolderPicker from './FolderPicker.svelte';
+  import NetworkShare from './NetworkShare.svelte';
   let { client, context, library, libraries, summaries, onview }: {
     client: ContentClient; context: FolderContext; library?: Library; libraries: Library[];
     summaries: ContentRootSummary[]; onview: (rootId: string, libraryId: string | null) => void;
@@ -37,7 +38,8 @@
 </script>
 {#if library}<div class="actions">
   <button bind:this={addButton} type="button" disabled={$folders.busy || choosing || $folders.denied} aria-label={`Add folder to ${library.name}`} onclick={() => void choose()}>Add folder</button>
-</div>{/if}
+</div>
+<NetworkShare {client} libraryId={library.id} onadded={async () => { await folders.load({ libraryId: library.id }); void context.onchanged?.(); }} />{/if}
 <FolderSummaryRows summaries={$folders.summaries} scanFailures={$folders.scanFailures} busy={$folders.busy} {onview}
   onremove={(root) => (disconnect = root)} onassign={(root) => { assignment = root; libraryId = ''; }} />
 {#if $folders.notice}<p role="status">{$folders.notice}</p>{/if}

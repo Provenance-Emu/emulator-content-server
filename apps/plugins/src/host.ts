@@ -174,9 +174,17 @@ async function sync(
   const plugin = await findPlugin(directory, id);
   const connector = plugin.manifest.connector;
   if (!connector) throw new PluginError('invalid-manifest', `${id} is not a connector`);
+  // A connector the owner wrote may need a sign-in too. It gets the same private file,
+  // when there is one; a file other users can read is refused, never skipped.
   const secrets = HTTP_SCHEMES.has(connector.scheme)
     ? await readSecrets(pluginFile(plugin.directory, 'secrets.json'))
-    : undefined;
+    : connector.scheme === 'custom'
+      ? await readSecrets(pluginFile(plugin.directory, 'secrets.json')).catch((error) => {
+          if (error instanceof PluginError && error.message === 'secrets.json is missing')
+            return undefined;
+          throw error;
+        })
+      : undefined;
   const opened = await openConnector(plugin, {
     ...(secrets ? { secrets } : {}),
     fetch: cloudFetch,

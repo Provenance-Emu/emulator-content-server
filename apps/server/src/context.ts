@@ -16,6 +16,8 @@ export interface ServerContext {
   catalog: CatalogDatabase;
   dataDir: string;
   webdavEnabled: boolean;
+  /** Shares the server connects by itself. See `network-shares.ts`. */
+  networkShares: import('./network-shares.js').NetworkShares;
   displayName: string;
   virtual: VirtualProviderRegistry;
   limiter: RateLimiter;

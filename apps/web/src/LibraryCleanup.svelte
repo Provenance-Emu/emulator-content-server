@@ -38,7 +38,7 @@
  {:else if !hosts.length}
   <div class="cleanup-setup">
    <p><strong>Cleanup is not set up yet.</strong> It runs in a helper beside the server.</p>
-   <details><summary>How to set it up</summary><p>In Terminal on the server, run <code>ecs-plugins workflows install-defaults</code>, then connect the helper in Settings.</p></details>
+   <details><summary>How to set it up</summary><p>Open Settings, then Plugins, and choose Install library cleanup. Nothing needs to be typed in Terminal.</p></details>
   </div>
  {/if}
  <label class="matching-check"><input type="checkbox" bind:checked={online} disabled={$controller.loading||!!active} /> Search online catalogs</label>

@@ -8,6 +8,7 @@ import { VirtualProviderRegistry } from '@ecs/storage';
 import Fastify from 'fastify';
 import { assetDecision, itemDecision, sendProblem } from '../src/http.js';
 import { type BrowseProbes, registerLibraryBrowse } from '../src/library-browse.js';
+import { NetworkShares } from '../src/network-shares.js';
 import { libraryFixture } from './library-fixture.js';
 
 async function harness(probes?: BrowseProbes) {
@@ -28,6 +29,7 @@ async function harness(probes?: BrowseProbes) {
       catalog: f.catalog,
       dataDir: join(f.base, 'data'),
       displayName: 'test',
+      networkShares: new NetworkShares(join(f.base, 'data')),
       webdavEnabled: false,
       localTrust: false,
       uiDir: null,

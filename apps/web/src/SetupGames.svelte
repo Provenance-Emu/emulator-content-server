@@ -5,6 +5,7 @@
   import { chooseFolder, type FolderContext } from './lib/folder-selection';
   import { explain } from './lib/problems';
   import FolderPicker from './FolderPicker.svelte';
+  import NetworkShare from './NetworkShare.svelte';
   import Upload from './Upload.svelte';
   import type { ServerContext } from './lib/application';
   let {
@@ -24,12 +25,13 @@
   let picking = $state(false),
     choosing = $state(false),
     uploading = $state(false),
-    copying = $state(false);
+    copying = $state(false),
+    sharing = $state(false);
   let failure = $state<string | null>(null);
   let copied = $state(false);
   let disposed = false;
   $effect(() => {
-    onbusy($folders.busy || choosing || uploading || picking);
+    onbusy($folders.busy || choosing || uploading || picking || sharing);
   });
   onMount(() => {
     void folders.load({ libraryId });
@@ -59,7 +61,8 @@
 
 <p>Choose the folder that holds your games. Emulation Server will find the games inside it.</p>
 <p class="dim">
-  The folder must be on the computer running this library. You can add more folders later.
+  The folder must be on the computer running this library, or on a share it can connect. You can
+  add more folders later.
 </p>
 <button
   class="primary"
@@ -107,6 +110,15 @@
     onsubmit={(selection) => folders.add(selection)}
     oncancel={() => (picking = false)}
   />{/if}
+<NetworkShare
+  {client}
+  {libraryId}
+  onbusy={(busy) => (sharing = busy)}
+  onadded={async () => {
+    await folders.load({ libraryId });
+    void context.onchanged?.();
+  }}
+/>
 <details class="setup-alternative">
   <summary>My games are on this device instead</summary>
   <p>Copy files from this device into the library.</p>

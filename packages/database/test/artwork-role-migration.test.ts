@@ -142,7 +142,7 @@ test('a catalog without the banner kind keeps every saved selection and its byte
         .all()
         .map((row) => (row as { name: string }).name)
         .filter((name) => !name.startsWith('sqlite_autoindex')),
-      ['source_match_selections'],
+      ['source_match_selections', 'source_match_selections_digest'],
     );
     // An unknown kind of picture is still refused by the catalog itself.
     assert.throws(() =>

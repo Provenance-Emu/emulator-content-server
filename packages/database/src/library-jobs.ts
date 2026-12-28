@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import { DomainError } from '@ecs/domain';
 import { companionDirectories } from './source-companions.js';
+import { savedFileDigests } from './source-matches.js';
 
 /** Stored as a job item's reason when a lookup source could not be reached for that game. */
 export const PROVIDERS_FAILED_REASON = 'Some matching providers failed; retry this game.';
@@ -332,11 +333,12 @@ export class LibraryJobRepository {
     return this.db
       .prepare(`SELECT count(*) AS games,
       count(NULLIF(json_extract(m.selection_json,'$.title'),'')) AS withDetails,
-      count(a.content) AS withCover,
+      count(a.source_id) AS withCover,
       count(CASE WHEN s.availability<>'local' THEN 1 END) AS unavailable
       FROM live_source_files s
       LEFT JOIN source_match_selections m ON m.source_id=s.id AND m.kind='metadata'
-      LEFT JOIN source_match_selections a ON a.source_id=s.id AND a.kind='artwork' AND a.artwork_role='front'
+      LEFT JOIN ${savedFileDigests('a')} ON a.source_id=s.id AND a.kind='artwork' AND a.artwork_role='front'
+        AND a.content_sha256 IS NOT NULL
       WHERE s.root_id=? AND s.kind='rom' AND (s.group_anchor IS NULL OR s.group_anchor=s.relative_path)`)
       .get(rootId) as {
       games: number;

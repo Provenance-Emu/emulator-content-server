@@ -44,6 +44,16 @@ ECS_TOKEN=... node apps/plugins/dist/src/main.js sync \
 
 `secrets.json` sits next to `plugin.json` at mode `0600`. The fields are `accessKeyId` and `secretAccessKey` for S3, and `accessToken` for the others. A secret in `plugin.json` is refused. A file other users can read is refused. `doctor` names the missing field and never its value.
 
+A `custom` connector gets the same `secrets.json` when the file exists, and the host's `fetch`, which never follows a redirect on its own. Its own settings are not read from `plugin.json`; the module reads a `settings.json` beside it. Three examples to copy:
+
+| Example | Brings in |
+| --- | --- |
+| `examples/plugins/import-webdav` | A WebDAV folder on a NAS or Nextcloud. `settings.json` holds the `https` address. Sign-in is `accessKeyId` and `secretAccessKey` (name and password) or `accessToken`. |
+| `examples/plugins/import-web-folder` | A folder a web server lists as a page of links. It only follows links that go deeper into that folder on the same site. |
+| `examples/plugins/emuskins` | Controller skins chosen from emuskins.com by `systems`, `authors` or `search`, up to `limit`. Nothing comes in until one of those is set. Each skin keeps its author in its folder name and `CREDITS.txt` lists every skin with its author and page. |
+
+All three are read-only and refuse anything that is not `https`. Skins arrive as `system_file` assets in the item you name. The server has no skin kind yet, so apps do not pick them up on their own; they are there to download.
+
 Kind rules map a suffix to an asset kind. Unmatched files are ROMs, which keep strict concurrency. `.sav` as `battery_save` is the usual save rule.
 
 Mounts sync in both directions. HTTP connectors push into the library. They do not write back.
