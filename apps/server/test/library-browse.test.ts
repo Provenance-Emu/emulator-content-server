@@ -805,6 +805,11 @@ test('oversized indexed snapshots keep a private validator without retaining the
       }
       return page;
     };
+    // Fill the body cache with small, distinct empty searches.
+    const small = (i: number) =>
+      f.app.inject({ url: `${url}&search=missing${i}`, headers: f.auth });
+    for (let i = 0; i < 128; i++) assert.equal((await small(i)).statusCode, 200);
+    reads = 0;
     const first = await f.app.inject({ url, headers: f.auth });
     assert.equal(first.statusCode, 200);
     assert.ok(first.body.length > 12 * 1024 * 1024);
@@ -812,6 +817,7 @@ test('oversized indexed snapshots keep a private validator without retaining the
     const next = await f.app.inject({ url, headers });
     assert.equal(next.statusCode, 304);
     assert.equal(next.body, '');
+    assert.equal((await small(0)).statusCode, 200);
     assert.equal(reads, 1);
     assert.equal((await f.app.inject({ url })).statusCode, 401);
     assert.equal((await f.app.inject({ url, headers: f.auth })).statusCode, 200);
