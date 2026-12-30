@@ -484,6 +484,14 @@ export function registerLibraryBrowse(
   // Only indexed results are independent of the filesystem. Bound both memory and
   // the number of filters. Re-authenticate every request before matching a private entry.
   const cache = new Map<string, { body: string; etag: string }>();
+  // Validators for oversized listings cannot evict reusable page bodies.
+  const validators = new Map<string, string>();
+  const setHeaders = (reply: FastifyReply, etag: string) => {
+    reply
+      .header('etag', etag)
+      .header('cache-control', 'private, no-cache')
+      .header('vary', 'accept-encoding, authorization');
+  };
   let stamp = '',
     bytes = 0;
   const serve = async (request: FastifyRequest, reply: FastifyReply, mode: 'page' | 'snapshot') => {
@@ -496,6 +504,7 @@ export function registerLibraryBrowse(
     const before = indexed ? catalog.browseStamp() : '';
     if (indexed && stamp !== before) {
       cache.clear();
+      validators.clear();
       bytes = 0;
       stamp = before;
     }
@@ -504,6 +513,11 @@ export function registerLibraryBrowse(
           .update(JSON.stringify([actor, mode, request.query]))
           .digest('hex')
       : '';
+    const validator = indexed ? validators.get(key) : undefined;
+    if (validator && notModified(request.headers['if-none-match'], validator)) {
+      setHeaders(reply, validator);
+      return reply.code(304).send();
+    }
     let answer = indexed ? cache.get(key) : undefined;
     if (!answer) {
       const page = await browse(request, mode);
@@ -527,27 +541,26 @@ export function registerLibraryBrowse(
       };
       const cost = answer.body.length * 2;
       const budget = 24 * 1024 * 1024;
-      if (
-        indexed &&
-        cost <= budget &&
-        stamp === before &&
-        catalog.browseStamp() === before &&
-        !cache.has(key)
-      ) {
-        while (bytes + cost > budget || cache.size >= 128) {
-          const oldest = cache.keys().next().value;
-          if (oldest === undefined) break;
-          bytes -= (cache.get(oldest)?.body.length ?? 0) * 2;
-          cache.delete(oldest);
+      if (indexed && stamp === before && catalog.browseStamp() === before && !cache.has(key)) {
+        if (cost > budget) {
+          if (!validators.has(key) && validators.size >= 128) {
+            const oldest = validators.keys().next().value;
+            if (oldest !== undefined) validators.delete(oldest);
+          }
+          validators.set(key, answer.etag);
+        } else {
+          while (bytes + cost > budget || cache.size >= 128) {
+            const oldest = cache.keys().next().value;
+            if (oldest === undefined) break;
+            bytes -= (cache.get(oldest)?.body.length ?? 0) * 2;
+            cache.delete(oldest);
+          }
+          cache.set(key, answer);
+          bytes += cost;
         }
-        cache.set(key, answer);
-        bytes += cost;
       }
     }
-    reply
-      .header('etag', answer.etag)
-      .header('cache-control', 'private, no-cache')
-      .header('vary', 'accept-encoding, authorization');
+    setHeaders(reply, answer.etag);
     if (notModified(request.headers['if-none-match'], answer.etag)) return reply.code(304).send();
     return reply.type('application/json; charset=utf-8').send(answer.body);
   };

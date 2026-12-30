@@ -789,3 +789,43 @@ test('indexed snapshots filter on the server, reuse unchanged reads and expire a
     await f.dispose();
   }
 });
+
+test('oversized indexed snapshots keep a private validator without retaining the body', async () => {
+  const f = await libraryFixture({ localTrust: false });
+  try {
+    f.item('Large');
+    const url = `/api/v1/browse/snapshot?libraryId=${f.library.id}&indexed=true`;
+    let reads = 0;
+    const read = f.catalog.browseLibrary.bind(f.catalog);
+    f.catalog.browseLibrary = (input) => {
+      reads++;
+      const page = read(input);
+      for (const row of page.items) {
+        if (row.entityType === 'item') row.item.title = 'x'.repeat(13 * 1024 * 1024);
+      }
+      return page;
+    };
+    // Fill the body cache with small, distinct empty searches.
+    const small = (i: number) =>
+      f.app.inject({ url: `${url}&search=missing${i}`, headers: f.auth });
+    for (let i = 0; i < 128; i++) assert.equal((await small(i)).statusCode, 200);
+    reads = 0;
+    const first = await f.app.inject({ url, headers: f.auth });
+    assert.equal(first.statusCode, 200);
+    assert.ok(first.body.length > 12 * 1024 * 1024);
+    const headers = { ...f.auth, 'if-none-match': String(first.headers.etag) };
+    const next = await f.app.inject({ url, headers });
+    assert.equal(next.statusCode, 304);
+    assert.equal(next.body, '');
+    assert.equal((await small(0)).statusCode, 200);
+    assert.equal(reads, 1);
+    assert.equal((await f.app.inject({ url })).statusCode, 401);
+    assert.equal((await f.app.inject({ url, headers: f.auth })).statusCode, 200);
+    assert.equal(reads, 2);
+    f.item('Second');
+    assert.equal((await f.app.inject({ url, headers })).statusCode, 200);
+    assert.equal(reads, 3);
+  } finally {
+    await f.dispose();
+  }
+});
