@@ -483,7 +483,7 @@ export function registerLibraryBrowse(
   };
   // Only indexed results are independent of the filesystem. Bound both memory and
   // the number of filters. Re-authenticate every request before matching a private entry.
-  const cache = new Map<string, { body: string; etag: string }>();
+  const cache = new Map<string, { body?: string; etag: string }>();
   let stamp = '',
     bytes = 0;
   const serve = async (request: FastifyRequest, reply: FastifyReply, mode: 'page' | 'snapshot') => {
@@ -505,7 +505,12 @@ export function registerLibraryBrowse(
           .digest('hex')
       : '';
     let answer = indexed ? cache.get(key) : undefined;
-    if (!answer) {
+    // An oversized catalogue still has a useful validator. Reuse it only for
+    // the same authenticated query and unchanged database generation.
+    if (
+      !answer ||
+      (answer.body === undefined && !notModified(request.headers['if-none-match'], answer.etag))
+    ) {
       const page = await browse(request, mode);
       const { items, systemCounts } = page;
       const body = JSON.stringify(
@@ -521,27 +526,23 @@ export function registerLibraryBrowse(
       );
 
       const version = createHash('sha256').update(body).digest('hex').slice(0, 32);
-      answer = {
+      const generated = {
         body: mode === 'page' ? body : `{"version":"${version}",${body.slice(1)}`,
         etag: `W/"${version}"`,
       };
-      const cost = answer.body.length * 2;
+      answer = generated;
+      const cost = generated.body.length * 2;
       const budget = 24 * 1024 * 1024;
-      if (
-        indexed &&
-        cost <= budget &&
-        stamp === before &&
-        catalog.browseStamp() === before &&
-        !cache.has(key)
-      ) {
-        while (bytes + cost > budget || cache.size >= 128) {
+      if (indexed && stamp === before && catalog.browseStamp() === before && !cache.has(key)) {
+        const retained = cost <= budget ? cost : 0;
+        while (bytes + retained > budget || cache.size >= 128) {
           const oldest = cache.keys().next().value;
           if (oldest === undefined) break;
-          bytes -= (cache.get(oldest)?.body.length ?? 0) * 2;
+          bytes -= (cache.get(oldest)?.body?.length ?? 0) * 2;
           cache.delete(oldest);
         }
-        cache.set(key, answer);
-        bytes += cost;
+        cache.set(key, retained ? answer : { etag: answer.etag });
+        bytes += retained;
       }
     }
     reply
