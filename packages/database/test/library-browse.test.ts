@@ -394,6 +394,11 @@ test('system facets count every readable game before paging and multi-selection 
       { systemId: 'com.provenance.snes', count: 1 },
       { systemId: 'unknown', count: 1 },
     ]);
+    assert.deepEqual(
+      f.db.browseLibrary({ ...f.select, all: true }).systemCounts,
+      page.systemCounts,
+    );
+    assert.deepEqual(f.db.browseLibrary({ ...query, all: true }).systemCounts, page.systemCounts);
     const rows = traverse(f.db, { ...query, limit: 50 });
     assert.equal(rows.length, 3);
     assert.equal(

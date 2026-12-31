@@ -250,7 +250,7 @@ export function registerLibraryBrowse(
       if (!selection.position)
         throw new DomainError('invalid-cursor', 400, 'This page has changed. Refresh the library.');
     }
-    const page = catalog.browseLibrary(selection);
+    const page = await catalog.readBrowse(selection);
     const sourceRows = page.items.filter(
       (row): row is Extract<BrowseRecord, { entityType: 'source' }> => row.entityType === 'source',
     );

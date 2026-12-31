@@ -18,6 +18,7 @@ import {
   type SourceDetails,
   type SourceFileRecord,
 } from '@ecs/domain';
+import { BrowseReader } from './browse-reader.js';
 import { InvestigatorRepository } from './investigators.js';
 import {
   type BrowsePosition,
@@ -202,15 +203,21 @@ export class CatalogDatabase {
   private readonly db: DatabaseSync;
   private readonly rememberedTtlMs: number;
 
-  constructor(filename: string, limits: Partial<CatalogLimits> = {}) {
+  private readonly browseReader = new BrowseReader();
+
+  constructor(
+    filename: string,
+    limits: Partial<CatalogLimits> = {},
+    options: { readOnly?: boolean } = {},
+  ) {
     this.limits = { ...DEFAULT_LIMITS, ...limits };
     // An explicit operator limit also caps opt-in sessions.
     const month = 30 * 86_400_000;
     this.rememberedTtlMs = Math.min(limits.sessionTtlMs ?? month, month);
-    this.db = new DatabaseSync(filename);
+    this.db = new DatabaseSync(filename, options);
     try {
       this.db.exec('PRAGMA foreign_keys = ON');
-      this.db.exec('PRAGMA journal_mode = WAL');
+      if (!options.readOnly) this.db.exec('PRAGMA journal_mode = WAL');
       this.db.exec('PRAGMA synchronous = FULL');
       this.db.exec('PRAGMA busy_timeout = 5000');
       this.db.function('ecs_browse_fold', { deterministic: true }, (value) =>
@@ -242,7 +249,10 @@ export class CatalogDatabase {
         { deterministic: true },
         (root, path, size, identity, mtime) => workflowDigest([root, path, size, identity, mtime]),
       );
-      this.migrate();
+      if (options.readOnly) {
+        // Keep frequently visited index pages between reads of a large library.
+        this.db.exec('PRAGMA cache_size = -65536');
+      } else this.migrate();
       this.libraryJobs = new LibraryJobRepository(this.db);
       this.trash = new TrashRepository(this.db, {
         transaction: (fn) => this.transaction(fn),
@@ -293,6 +303,7 @@ export class CatalogDatabase {
   }
 
   close(): void {
+    this.browseReader.close();
     this.db.close();
   }
 
@@ -745,6 +756,12 @@ export class CatalogDatabase {
       );
   }
 
+  /** Keep synchronous SQLite scans off the HTTP thread. In-memory catalogs have no second connection. */
+  async readBrowse(input: BrowseSelection) {
+    const filename = this.db.location();
+    return filename ? this.browseReader.read(filename, input) : this.browseLibrary(input);
+  }
+
   browseLibrary(input: BrowseSelection): {
     items: PlayedRecord[];
     next: BrowsePosition | null;
@@ -829,7 +846,7 @@ export class CatalogDatabase {
       const last = selected.at(-1);
       return {
         items,
-        systemCounts: browseSystemCounts(this.db, input),
+        systemCounts: browseSystemCounts(this.db, input, items),
         next: more && last ? { entityType: last.entity_type, id: last.id } : null,
       };
     });

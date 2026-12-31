@@ -189,7 +189,27 @@ function projectionFor(input: BrowseSelection): { projection: string; params: SQ
 export function browseSystemCounts(
   db: DatabaseSync,
   input: BrowseSelection,
+  items: PlayedRecord[],
 ): { systemId: string; count: number }[] {
+  // An unfiltered games snapshot already contains every eligible game. Counting it
+  // avoids repeating the ACL checks and metadata lookups over the entire library.
+  if (
+    input.all &&
+    input.category === 'games' &&
+    !input.played &&
+    !(input.systemIds?.length ?? input.systemId)
+  ) {
+    const counts = new Map<string, number>();
+    for (const row of items) {
+      const system =
+        (row.entityType === 'source' ? row.source.systemId : row.item.systemIdentifier) ||
+        'unknown';
+      counts.set(system, (counts.get(system) ?? 0) + 1);
+    }
+    return [...counts.keys()]
+      .sort()
+      .map((systemId) => ({ systemId, count: counts.get(systemId) ?? 0 }));
+  }
   const { projection, params } = projectionFor({
     ...input,
     category: 'games',
