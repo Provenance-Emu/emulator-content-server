@@ -72,6 +72,9 @@ case "\${0##*/}" in
     chmod u+x "$2/Contents/Helpers/icloud-reader"
     ;;
   codesign)
+    if [[ "$1" == --force && -n "\${ECS_SIGNING_KEYCHAIN:-}" ]]; then
+      [[ "$2" == --keychain && "$3" == "$ECS_SIGNING_KEYCHAIN" ]] || exit 90
+    fi
     # A first signature adds a file, under the same umask.
     app="\${!#}"
     if [[ "$1" == --force && -d "$app" ]]; then echo fixture > "$app/Contents/CodeResources"; fi
@@ -161,6 +164,7 @@ for (const [scenario, description, status, validationCalls] of [
           PATH: `${tools}:${process.env.PATH}`,
           TMPDIR: temporary,
           APPLE_SIGNING_IDENTITY: 'fixture',
+          ECS_SIGNING_KEYCHAIN: scenario === 'recovery' ? join(temporary, 'signing keychain') : '',
           ASC_KEY_PATH: join(temporary, 'fixture'),
           ASC_KEY_ID: 'fixture',
           ASC_ISSUER_ID: 'fixture',

@@ -62,7 +62,7 @@ plutil -replace CFBundleShortVersionString -string "$version" "$helper/Contents/
 ditto "$profile" "$helper/Contents/embedded.provisionprofile"
 
 echo 'Signing the iCloud reader'
-codesign --force --options runtime --timestamp \
+codesign --force ${ECS_SIGNING_KEYCHAIN:+--keychain "$ECS_SIGNING_KEYCHAIN"} --options runtime --timestamp \
   --entitlements "$package/Bundle/icloud-reader.entitlements" \
   --sign "$APPLE_SIGNING_IDENTITY" "$helper"
 codesign --verify --strict "$helper"

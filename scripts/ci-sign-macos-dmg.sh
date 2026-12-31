@@ -29,16 +29,9 @@ printf '%s' "$P12_BASE64" | base64 -D > "$credentials/identity.p12"
 printf '%s\n' "$ASC_KEY_P8" > "$credentials/notary.p8"
 keychain_password=$(openssl rand -hex 32)
 security create-keychain -p "$keychain_password" "$keychain"
-# codesign also consults the user search list when locating the private key.
-keychains=("$keychain")
-while IFS= read -r entry; do
-  entry=$(printf '%s' "$entry" | sed -E 's/^[[:space:]]*"//; s/"$//')
-  if [[ -n "$entry" && "$entry" != "$keychain" ]]; then
-    keychains+=("$entry")
-  fi
-done < <(security list-keychains -d user)
-security list-keychains -d user -s "${keychains[@]}"
-security default-keychain -d user -s "$keychain"
+# Select this identity explicitly for every signature. Other jobs share the
+# runner account, so never replace its default keychain or rewrite its search list.
+export ECS_SIGNING_KEYCHAIN="$keychain"
 security set-keychain-settings -lut 1800 "$keychain"
 security unlock-keychain -p "$keychain_password" "$keychain"
 security import "$credentials/identity.p12" -P "$P12_PASSWORD" -f pkcs12 -k "$keychain" -T /usr/bin/codesign

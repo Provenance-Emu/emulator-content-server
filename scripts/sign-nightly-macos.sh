@@ -51,7 +51,7 @@ else
   echo 'No iCloud reader profile supplied; building without the iCloud reader.'
 fi
 echo 'Signing macOS app bundle'
-codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$app"
+codesign --force ${ECS_SIGNING_KEYCHAIN:+--keychain "$ECS_SIGNING_KEYCHAIN"} --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$app"
 # The umask above keeps the scratch files private, but it also applies to what was added to the app,
 # including its signature. One account can install the app and another run it, so every account must
 # be able to open it. Permissions are not part of the signature.
@@ -60,7 +60,7 @@ node scripts/package-macos.mjs "$bundle"
 images=("$bundle"/dmg/*.dmg)
 dmg=${images[0]}
 echo 'Signing macOS disk image'
-codesign --force --timestamp --identifier "$bundle_id.dmg" --sign "$APPLE_SIGNING_IDENTITY" "$dmg"
+codesign --force ${ECS_SIGNING_KEYCHAIN:+--keychain "$ECS_SIGNING_KEYCHAIN"} --timestamp --identifier "$bundle_id.dmg" --sign "$APPLE_SIGNING_IDENTITY" "$dmg"
 codesign --verify --strict "$dmg"
 
 result="$scratch/notary.json"

@@ -1,0 +1,2 @@
+self-hosted-runner:
+  labels: [studio, ecs-nightly-sign, xcode-27]

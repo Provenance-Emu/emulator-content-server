@@ -30,7 +30,8 @@ jobs:
           - { os: ubuntu-24.04, platform: linux, arch: x64, extension: tar.gz }
           - { os: windows-latest, platform: windows, arch: x64, extension: zip }
           - { os: xcode-27, platform: macos, arch: arm64, extension: tar.gz }
-    runs-on: ${{ matrix.os }}
+    # Keep manual branch and version-tag builds on their hosted runners.
+    runs-on: ${{ matrix.platform == 'macos' && github.ref == 'refs/heads/main' && !inputs.release_tag && 'studio' || matrix.os }}
     timeout-minutes: 20
     env:
       ECS_RELEASE_TAG: ${{ inputs.release_tag }}
@@ -39,6 +40,7 @@ jobs:
       - uses: pnpm/action-setup@v4
         with:
           version: 10.30.1
+          dest: ${{ runner.temp }}/ecs-pnpm
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
@@ -72,19 +74,26 @@ jobs:
           - { os: ubuntu-24.04, platform: linux, arch: x64 }
           - { os: windows-latest, platform: windows, arch: x64 }
           - { os: xcode-27, platform: macos, arch: arm64 }
-    runs-on: ${{ matrix.os }}
+    # Keep manual branch and version-tag builds on their hosted runners.
+    runs-on: ${{ matrix.platform == 'macos' && github.ref == 'refs/heads/main' && !inputs.release_tag && 'studio' || matrix.os }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
         with:
           version: 10.30.1
+          dest: ${{ runner.temp }}/ecs-pnpm
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
           cache: pnpm
       - uses: dtolnay/rust-toolchain@stable
+        if: runner.environment != 'self-hosted'
+      - name: Check Studio's existing Rust toolchain
+        if: runner.environment == 'self-hosted'
+        run: cargo --version && rustc --version
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment != 'self-hosted'
         with:
           workspaces: apps/tray/src-tauri -> target
       - if: runner.os == 'Linux'
@@ -124,10 +133,10 @@ jobs:
     if: >-
       !inputs.release_tag && github.ref == 'refs/heads/main' &&
       vars.ECS_NIGHTLY_MACOS_SIGNING == 'true'
-    # Signing needs codesign, notarytool and Swift 5.9, not the newest Xcode. The
-    # xcode-27 runners are scarce: this job twice waited fifteen minutes for one
-    # and was cancelled, so nothing was published.
-    runs-on: macos-15
+    # This group only accepts this workflow on main. Its runner has no generic labels.
+    runs-on:
+      group: Studio ECS signing
+      labels: ecs-nightly-sign
     timeout-minutes: 40
     environment: nightly-macos-signing
     steps:
@@ -258,7 +267,8 @@ jobs:
           # Runs on main serialize through the workflow concurrency group. Publish
           # this tested commit even if main advanced while installers were building.
           source scripts/nightly-release.sh
-          export NIGHTLY_DATE=$(date -u +%F)
+          NIGHTLY_DATE=$(date -u +%F)
+          export NIGHTLY_DATE
           title=$(nightly_release_title "$GITHUB_SHA" "$NIGHTLY_DATE")
           mac_status=unavailable
           if [[ "$ECS_MACOS_SIGNED" == true ]]; then
