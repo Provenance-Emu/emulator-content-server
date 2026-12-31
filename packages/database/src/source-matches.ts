@@ -25,7 +25,12 @@ const ARTWORK_ROLES: readonly SourceArtworkRole[] = [
 export const savedFileDigests = (alias = '') =>
   `source_match_selections ${alias} INDEXED BY source_match_selections_digest`;
 export const sourceTitleSql = `COALESCE((SELECT json_extract(sm.selection_json,'$.title') FROM source_match_selections sm WHERE sm.source_id=s.id AND sm.kind='metadata'),s.display_name)`;
-export const sourceSystemSql = `COALESCE((SELECT NULLIF(json_extract(sm.selection_json,'$.metadata.systemId'),'') FROM source_match_selections sm WHERE sm.source_id=s.id AND sm.kind IN ('rom','metadata') AND NULLIF(json_extract(sm.selection_json,'$.metadata.systemId'),'') IS NOT NULL ORDER BY CASE sm.kind WHEN 'rom' THEN 0 ELSE 1 END LIMIT 1),s.system_id)`;
+// At most one row per non-artwork kind. Two primary-key lookups preserve ROM
+// precedence without building a temporary ORDER BY tree for every source.
+export const sourceSystemSql = `COALESCE(
+  (SELECT NULLIF(json_extract(sm.selection_json,'$.metadata.systemId'),'') FROM source_match_selections sm WHERE sm.source_id=s.id AND sm.kind='rom'),
+  (SELECT NULLIF(json_extract(sm.selection_json,'$.metadata.systemId'),'') FROM source_match_selections sm WHERE sm.source_id=s.id AND sm.kind='metadata'),
+  s.system_id)`;
 export const sourceMatchColumns = `
   (SELECT json_extract(sm.selection_json,'$.title') FROM source_match_selections sm WHERE sm.source_id=s.id AND sm.kind='metadata') AS matched_title,
   (SELECT json_extract(sm.selection_json,'$.metadata') FROM source_match_selections sm WHERE sm.source_id=s.id AND sm.kind='metadata') AS matched_metadata,

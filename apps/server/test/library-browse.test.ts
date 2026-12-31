@@ -759,8 +759,8 @@ test('indexed snapshots filter on the server, reuse unchanged reads and expire a
       f.library.id +
       '&indexed=true&search=zel&systemIds=com.provenance.nes';
     let reads = 0;
-    const read = f.catalog.browseLibrary.bind(f.catalog);
-    f.catalog.browseLibrary = (input) => {
+    const read = f.catalog.readBrowse.bind(f.catalog);
+    f.catalog.readBrowse = async (input) => {
       reads++;
       return read(input);
     };
@@ -796,10 +796,10 @@ test('oversized indexed snapshots keep a private validator without retaining the
     f.item('Large');
     const url = `/api/v1/browse/snapshot?libraryId=${f.library.id}&indexed=true`;
     let reads = 0;
-    const read = f.catalog.browseLibrary.bind(f.catalog);
-    f.catalog.browseLibrary = (input) => {
+    const read = f.catalog.readBrowse.bind(f.catalog);
+    f.catalog.readBrowse = async (input) => {
       reads++;
-      const page = read(input);
+      const page = await read(input);
       for (const row of page.items) {
         if (row.entityType === 'item') row.item.title = 'x'.repeat(13 * 1024 * 1024);
       }
@@ -825,6 +825,44 @@ test('oversized indexed snapshots keep a private validator without retaining the
     f.item('Second');
     assert.equal((await f.app.inject({ url, headers })).statusCode, 200);
     assert.equal(reads, 3);
+  } finally {
+    await f.dispose();
+  }
+});
+
+test('file-backed browse runs off the HTTP thread and observes committed changes', async () => {
+  const f = await libraryFixture({ localTrust: false });
+  try {
+    f.item('First');
+    f.catalog.browseLibrary = () => {
+      throw new Error('Blocking SQLite browse on the HTTP thread');
+    };
+    const url = '/api/v1/browse/snapshot?indexed=true&libraryId=' + f.library.id;
+    const first = await f.app.inject({ url, headers: f.auth });
+    assert.equal(first.statusCode, 200);
+    assert.equal(first.json().itemCount, 1);
+    f.item('Second');
+    const [snapshot, page] = await Promise.all([
+      f.app.inject({ url, headers: f.auth }),
+      f.app.inject({
+        url: '/api/v1/browse?category=games&limit=1&libraryId=' + f.library.id,
+        headers: f.auth,
+      }),
+      assert.rejects(
+        f.catalog.readBrowse({
+          actor: f.actor,
+          category: 'games',
+          libraryId: f.library.id,
+          limit: 1,
+          sort: 'name_asc',
+          position: { entityType: 'item', id: 'absent' },
+        }),
+        { name: 'DomainError', status: 400, code: 'invalid-cursor' },
+      ),
+    ]);
+    assert.equal(snapshot.json().itemCount, 2);
+    assert.equal(page.json().items.length, 1);
+    assert.deepEqual(snapshot.json().systemCounts, page.json().systemCounts);
   } finally {
     await f.dispose();
   }
