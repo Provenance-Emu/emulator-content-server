@@ -11,6 +11,7 @@ import {
 import { decodeBrowseCursor, encodeBrowseCursor } from '@ecs/protocol';
 import { probeFile, probeRoot, resolveInside } from '@ecs/storage';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { acceptedEncoding } from './compression.js';
 import type { ServerContext } from './context.js';
 import { linkedCandidateFiles, linkedCopyCandidates, pickLinkedCopies } from './game-copies.js';
 import {
@@ -486,6 +487,10 @@ export function registerLibraryBrowse(
   const cache = new Map<string, { body: string; etag: string }>();
   // Validators for oversized listings cannot evict reusable page bodies.
   const validators = new Map<string, string>();
+  // A large library can exceed the body budget yet fit comfortably on the wire.
+  // Keep only one compressed snapshot, separate from the small page cache.
+  let snapshot: { key: string; encoding: string; body: Buffer; etag: string } | undefined;
+  const pending = new WeakMap<FastifyRequest, { key: string; stamp: string; etag: string }>();
   const setHeaders = (reply: FastifyReply, etag: string) => {
     reply
       .header('etag', etag)
@@ -505,6 +510,7 @@ export function registerLibraryBrowse(
     if (indexed && stamp !== before) {
       cache.clear();
       validators.clear();
+      snapshot = undefined;
       bytes = 0;
       stamp = before;
     }
@@ -517,6 +523,19 @@ export function registerLibraryBrowse(
     if (validator && notModified(request.headers['if-none-match'], validator)) {
       setHeaders(reply, validator);
       return reply.code(304).send();
+    }
+    if (
+      indexed &&
+      mode === 'snapshot' &&
+      snapshot?.key === key &&
+      snapshot.etag === validator &&
+      snapshot.encoding === acceptedEncoding(request.headers['accept-encoding']?.toString())
+    ) {
+      setHeaders(reply, snapshot.etag);
+      return reply
+        .type('application/json; charset=utf-8')
+        .header('content-encoding', snapshot.encoding)
+        .send(snapshot.body);
     }
     let answer = indexed ? cache.get(key) : undefined;
     if (!answer) {
@@ -548,6 +567,7 @@ export function registerLibraryBrowse(
             if (oldest !== undefined) validators.delete(oldest);
           }
           validators.set(key, answer.etag);
+          if (mode === 'snapshot') pending.set(request, { key, stamp: before, etag: answer.etag });
         } else {
           while (bytes + cost > budget || cache.size >= 128) {
             const oldest = cache.keys().next().value;
@@ -566,7 +586,35 @@ export function registerLibraryBrowse(
   };
   app.get('/api/v1/browse', (request, reply) => serve(request, reply, 'page'));
   app.get('/api/v1/browse/find', (request) => browse(request, 'find'));
-  app.get('/api/v1/browse/snapshot', (request, reply) => serve(request, reply, 'snapshot'));
+  app.get(
+    '/api/v1/browse/snapshot',
+    {
+      // Route hooks run after the shared JSON compressor. Reuse its output without
+      // compressing twice or retaining the uncompressed listing across requests.
+      onSend: async (request, reply, payload) => {
+        const entry = pending.get(request);
+        if (
+          !entry ||
+          reply.statusCode !== 200 ||
+          !Buffer.isBuffer(payload) ||
+          payload.length > 8 * 1024 * 1024
+        )
+          return payload;
+        const encoding = reply.getHeader('content-encoding');
+        if (
+          (encoding === 'br' || encoding === 'gzip') &&
+          reply.getHeader('etag') === entry.etag &&
+          entry.stamp === stamp &&
+          validators.get(entry.key) === entry.etag &&
+          catalog.browseStamp() === stamp
+        ) {
+          snapshot = { key: entry.key, encoding, body: payload, etag: entry.etag };
+        }
+        return payload;
+      },
+    },
+    (request, reply) => serve(request, reply, 'snapshot'),
+  );
   app.post('/api/v1/plays', async (request, reply) => {
     const actor = requireActor(request);
     if (actor.kind !== 'user')

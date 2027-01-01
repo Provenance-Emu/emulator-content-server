@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { issueToken } from '@ecs/auth';
 import type { Actor, AssetKind } from '@ecs/domain';
+import type { FastifyInstance } from 'fastify';
 import { openServer } from '../src/index.js';
 
 export async function libraryFixture(
@@ -12,6 +13,7 @@ export async function libraryFixture(
     localTrust?: boolean;
     icloud?: import('../src/icloud.js').IcloudOptions;
   } = {},
+  beforeReady?: (app: FastifyInstance) => void,
 ) {
   const base = await realpath(await mkdtemp(join(tmpdir(), 'ecs-browse-')));
   const server = await openServer({
@@ -21,6 +23,7 @@ export async function libraryFixture(
   });
   const bootstrap = issueToken();
   server.catalog.saveBootstrapHash(bootstrap.hash);
+  beforeReady?.(server.app);
   const response = await server.app.inject({
     method: 'POST',
     url: '/api/v1/auth/bootstrap',
