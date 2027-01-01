@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
+import { brotliDecompressSync, gunzipSync } from 'node:zlib';
 import type { LightMyRequestResponse } from 'fastify';
 import { libraryFixture } from './library-fixture.js';
 
@@ -825,6 +826,55 @@ test('oversized indexed snapshots keep a private validator without retaining the
     f.item('Second');
     assert.equal((await f.app.inject({ url, headers })).statusCode, 200);
     assert.equal(reads, 3);
+  } finally {
+    await f.dispose();
+  }
+});
+
+test('large indexed snapshots reuse only the requested private compressed representation', async () => {
+  const f = await libraryFixture({ localTrust: false });
+  try {
+    f.item('Large');
+    let reads = 0;
+    const read = f.catalog.readBrowse.bind(f.catalog);
+    f.catalog.readBrowse = async (input) => {
+      reads++;
+      const page = await read(input);
+      const row = page.items[0];
+      if (row?.entityType === 'item') row.item.title = 'x'.repeat(13 * 1024 * 1024);
+      return page;
+    };
+    const url = `/api/v1/browse/snapshot?indexed=true&libraryId=${f.library.id}`;
+    const get = (encoding: string) =>
+      f.app.inject({ url, headers: { ...f.auth, 'accept-encoding': encoding } });
+    const first = await get('br');
+    assert.equal(first.headers['content-encoding'], 'br');
+    const repeat = await get('br, gzip');
+    assert.equal(repeat.statusCode, 200);
+    assert.equal(repeat.headers['content-encoding'], 'br');
+    assert.equal(repeat.headers.etag, first.headers.etag);
+    assert.deepEqual(repeat.rawPayload, first.rawPayload);
+    assert.equal(reads, 1);
+    assert.equal(
+      (await f.app.inject({ url, headers: { 'accept-encoding': 'br' } })).statusCode,
+      401,
+    );
+    const conditional = await f.app.inject({
+      url,
+      headers: { ...f.auth, 'accept-encoding': 'br', 'if-none-match': String(first.headers.etag) },
+    });
+    assert.equal(conditional.statusCode, 304);
+    assert.equal(conditional.body, '');
+    assert.equal(reads, 1);
+    const gzip = await get('br;q=0, gzip');
+    assert.equal(gzip.headers['content-encoding'], 'gzip');
+    assert.deepEqual(gunzipSync(gzip.rawPayload), brotliDecompressSync(first.rawPayload));
+    assert.equal(reads, 2);
+    assert.equal((await get('identity')).headers['content-encoding'], undefined);
+    f.item('Second');
+    const fresh = await get('gzip');
+    assert.notEqual(fresh.headers.etag, first.headers.etag);
+    assert.equal(JSON.parse(gunzipSync(fresh.rawPayload).toString()).itemCount, 2);
   } finally {
     await f.dispose();
   }
