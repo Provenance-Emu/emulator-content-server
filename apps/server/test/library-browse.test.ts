@@ -834,7 +834,19 @@ test('oversized indexed snapshots keep a private validator without retaining the
 test('large indexed snapshots reuse only the requested private compressed representation', async () => {
   const f = await libraryFixture({ localTrust: false });
   try {
-    f.item('Large');
+    const { issueToken } = await import('@ecs/auth');
+    const shared = f.item('Large');
+    f.asset(shared.id, 'rom');
+    f.item('Private');
+    const guest = issueToken();
+    f.catalog.createGuestGrant({
+      tokenHash: guest.hash,
+      libraryId: f.library.id,
+      itemId: shared.id,
+      capabilities: ['read'],
+      expiresAt: '2099-01-01T00:00:00Z',
+      createdBy: f.owner.id,
+    });
     let reads = 0;
     const read = f.catalog.readBrowse.bind(f.catalog);
     f.catalog.readBrowse = async (input) => {
@@ -866,15 +878,96 @@ test('large indexed snapshots reuse only the requested private compressed repres
     assert.equal(conditional.statusCode, 304);
     assert.equal(conditional.body, '');
     assert.equal(reads, 1);
+    const scoped = await f.app.inject({
+      url,
+      headers: { authorization: `Bearer ${guest.token}`, 'accept-encoding': 'br' },
+    });
+    assert.equal(scoped.statusCode, 200);
+    assert.equal(reads, 2);
+    assert.notEqual(scoped.headers.etag, first.headers.etag);
+    const visible = JSON.parse(brotliDecompressSync(scoped.rawPayload).toString());
+    assert.equal(visible.itemCount, 1);
+    assert.equal(visible.items[0].id, shared.id);
     const gzip = await get('br;q=0, gzip');
     assert.equal(gzip.headers['content-encoding'], 'gzip');
     assert.deepEqual(gunzipSync(gzip.rawPayload), brotliDecompressSync(first.rawPayload));
-    assert.equal(reads, 2);
+    assert.equal(reads, 3);
     assert.equal((await get('identity')).headers['content-encoding'], undefined);
     f.item('Second');
     const fresh = await get('gzip');
     assert.notEqual(fresh.headers.etag, first.headers.etag);
-    assert.equal(JSON.parse(gunzipSync(fresh.rawPayload).toString()).itemCount, 2);
+    assert.equal(JSON.parse(gunzipSync(fresh.rawPayload).toString()).itemCount, 3);
+  } finally {
+    await f.dispose();
+  }
+});
+
+test('late compression cannot displace a newer indexed snapshot', async () => {
+  let release!: () => void;
+  let started!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const waiting = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  const f = await libraryFixture({ localTrust: false }, (app) => {
+    app.addHook('onSend', async (request, reply, body) => {
+      if (request.headers['x-hold-compressed'] && reply.hasHeader('content-encoding')) {
+        started();
+        await gate;
+      }
+      return body;
+    });
+  });
+  try {
+    f.item('First');
+    let reads = 0;
+    const read = f.catalog.readBrowse.bind(f.catalog);
+    f.catalog.readBrowse = async (input) => {
+      reads++;
+      const page = await read(input);
+      const row = page.items[0];
+      if (row?.entityType === 'item') row.item.title = 'x'.repeat(13 * 1024 * 1024);
+      return page;
+    };
+    const url = `/api/v1/browse/snapshot?indexed=true&libraryId=${f.library.id}`;
+    const headers = { ...f.auth, 'accept-encoding': 'br' };
+    const older = f.app
+      .inject({ url, headers: { ...headers, 'x-hold-compressed': 'yes' } })
+      .then((response) => response);
+    await Promise.race([waiting, older.then(() => assert.fail('Older response was not held'))]);
+    f.item('Second');
+    const newer = await f.app.inject({ url, headers });
+    release();
+    assert.notEqual((await older).headers.etag, newer.headers.etag);
+    const repeat = await f.app.inject({ url, headers });
+    assert.equal(repeat.statusCode, 200);
+    assert.deepEqual(repeat.rawPayload, newer.rawPayload);
+    assert.equal(reads, 2);
+  } finally {
+    release();
+    await f.dispose();
+  }
+});
+
+test('device usage timestamps preserve indexed snapshots while catalog writes invalidate them', async () => {
+  const f = await libraryFixture({ localTrust: false });
+  try {
+    const { issueToken } = await import('@ecs/auth');
+    const token = issueToken();
+    f.catalog.createDeviceToken({
+      userId: f.owner.id,
+      name: 'TV',
+      tokenHash: token.hash,
+      scopes: ['read'],
+      expiresAt: null,
+    });
+    const stamp = f.catalog.browseStamp();
+    assert.ok(f.catalog.authenticate(token.hash));
+    assert.equal(f.catalog.browseStamp(), stamp);
+    f.item('Changed');
+    assert.notEqual(f.catalog.browseStamp(), stamp);
   } finally {
     await f.dispose();
   }

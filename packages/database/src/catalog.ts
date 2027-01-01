@@ -204,6 +204,7 @@ export class CatalogDatabase {
   private readonly rememberedTtlMs: number;
 
   private readonly browseReader = new BrowseReader();
+  private deviceUsageWrites = 0;
 
   constructor(
     filename: string,
@@ -652,12 +653,14 @@ export class CatalogDatabase {
     );
     if (device) {
       if (device.expires_at && device.expires_at <= now) return null;
-      // Avoid a WAL write and invalidating every indexed listing on each artwork read.
-      this.db
+      // Exclude only the rows directly touched by this timestamp update. Trigger
+      // effects, ACL changes and other connections still invalidate indexed listings.
+      const usage = this.db
         .prepare(
           'UPDATE device_tokens SET last_used_at = ? WHERE id = ? AND (last_used_at IS NULL OR last_used_at < ?)',
         )
         .run(now, device.id, new Date(Date.now() - 60_000).toISOString());
+      this.deviceUsageWrites += Number(usage.changes);
       return {
         kind: 'user',
         userId: device.user_id,
@@ -3109,7 +3112,7 @@ export class CatalogDatabase {
         'SELECT total_changes() AS writes, data_version AS external FROM pragma_data_version',
       )
       .get();
-    return String(row?.writes) + ':' + String(row?.external);
+    return `${Number(row?.writes) - this.deviceUsageWrites}:${String(row?.external)}`;
   }
 
   indexedRoot(id: string) {
