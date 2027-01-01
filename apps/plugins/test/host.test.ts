@@ -343,13 +343,14 @@ function ipaArchive(bundleId: string): Buffer {
 }
 
 function profileArchive(bundleId: string): Buffer {
+  const expires = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
   const plist = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>Name</key><string>Dev</string>
 <key>UUID</key><string>11111111-2222-3333-4444-555555555555</string>
 <key>ProvisionedDevices</key><array><string>00008030-001122334455667788</string></array>
-<key>ExpirationDate</key><date>2027-01-01T00:00:00Z</date>
+<key>ExpirationDate</key><date>${expires}</date>
 <key>Entitlements</key><dict>
 <key>application-identifier</key><string>ABCDE12345.${bundleId}</string>
 <key>com.apple.developer.team-identifier</key><string>ABCDE12345</string>
